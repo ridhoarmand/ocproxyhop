@@ -1,16 +1,25 @@
 name: docker
 
 # Test, build, and publish the ocproxyhop-proxy image to GHCR.
+#
+# - push to main / v* tag: test, smoke, then publish linux/amd64 + linux/arm64.
+# - pull request or manual run on a branch: test + smoke only, nothing is
+#   published. The usque bump workflow dispatches this on its PR branch.
 
 on:
   push:
     branches: [main]
     tags: ["v*"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
   packages: write
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -34,14 +43,73 @@ jobs:
       - name: Syntax checks
         run: |
           python3 -m py_compile warp-proxy/egress.py warp-proxy/control.py \
-            warp-proxy/masque_shim.py guard/guard.py
+            warp-proxy/masque_shim.py guard/guard.py guard/alert.py
           sh -n warp-proxy/entrypoint.sh scripts/diagnose-egress.sh
 
-  build:
+  smoke:
+    # Build the amd64 image locally and check that the pinned usque still
+    # accepts the flags egress.py uses. Catches a breaking usque release
+    # (for example a bot bump to a new major) before anything is published.
     needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: proxy-image/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: ocproxyhop-proxy:ci
+          cache-from: type=gha,scope=ocproxyhop-proxy
+      - name: usque CLI contract
+        run: |
+          run() { docker run --rm --entrypoint usque ocproxyhop-proxy:ci "$@" 2>&1; }
+          run version
+          reg="$(run register --help)"
+          socks="$(run socks --help)"
+          root="$(run --help)"
+          fail=0
+          for flag in -a -n; do
+            echo "$reg" | grep -q -- " $flag" || { echo "register lost $flag"; fail=1; }
+          done
+          for flag in -b -p --http2; do
+            echo "$socks" | grep -q -- " $flag" || { echo "socks lost $flag"; fail=1; }
+          done
+          echo "$socks$root" | grep -q -- "--insecure" || { echo "lost --insecure"; fail=1; }
+          echo "$root" | grep -q -- " -c" || { echo "lost -c"; fail=1; }
+          exit $fail
+      - name: Live WARP egress (informational)
+        # Registers one identity from the runner and checks warp=on through
+        # usque's SOCKS endpoint. Cloudflare may rate-limit runner IPs, so a
+        # failure here is reported but does not block.
+        continue-on-error: true
+        run: |
+          docker run --rm --entrypoint sh ocproxyhop-proxy:ci -c '
+            set -e; cd /tmp
+            usque -c c.json register -a -n ocproxyhop-ci >/dev/null
+            usque -c c.json socks -b 127.0.0.1 -p 40000 >u.log 2>&1 &
+            for i in $(seq 1 20); do
+              if curl -fsS --max-time 8 --socks5-hostname 127.0.0.1:40000 \
+                   https://cloudflare.com/cdn-cgi/trace | grep -q "^warp=on"; then
+                echo "warp=on"; exit 0
+              fi
+              sleep 3
+            done
+            tail -20 u.log; exit 1'
+
+  build:
+    needs: [test, smoke]
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -60,6 +128,7 @@ jobs:
         with:
           context: .
           file: proxy-image/Dockerfile
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

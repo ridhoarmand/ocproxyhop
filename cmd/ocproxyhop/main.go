@@ -42,6 +42,7 @@ func main() {
 			UpstreamsPath: upstreams,
 			StatePath:     egressState,
 			GraceWindow:   cfg.FrontGrace,
+			DrainWindow:   cfg.HopDrain,
 		}, store)
 		if err := front.Run(context.Background()); err != nil {
 			log.Printf("[front] fatal: %v", err)

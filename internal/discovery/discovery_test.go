@@ -17,7 +17,7 @@ func TestFindRouterPrefersNameAndImage(t *testing.T) {
 	containers := []Container{
 		{ID: "a", Names: []string{"/postgres"}, Image: "postgres:16", State: "running"},
 		{ID: "b", Names: []string{"/9router-app"}, Image: "decolua/9router:latest", State: "running", Ports: []Port{{PrivatePort: 20128, Type: "tcp"}}},
-		{ID: "c", Names: []string{"/ocproxyhop"}, Image: "ghcr.io/armandho-dev/ocproxyhop-proxy", State: "running"},
+		{ID: "c", Names: []string{"/ocproxyhop"}, Image: "ghcr.io/ridhoarmand/ocproxyhop-proxy", State: "running"},
 	}
 	got := findRouter(containers, "9router")
 	if got == nil || got.ID != "b" {

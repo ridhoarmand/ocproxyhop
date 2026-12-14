@@ -11,10 +11,12 @@ container ocproxyhop
   Go supervisor
     Go front proxy        :1080   SOCKS5 + HTTP CONNECT, auth
     Python egress         control :18080 (loopback)
-      usque               SOCKS5 127.0.0.1:40000 -> WARP
+      usque slot a        SOCKS5 127.0.0.1:40000 -> WARP
+      usque slot b        SOCKS5 127.0.0.1:40001 -> WARP (next hop / draining)
+      spare keeper        pre-registers WARP identities
     Go autosetup          9Router dashboard API
     Go sync               models + headers in 9Router
-    Python guard          probe, hop, watchdog
+    Python guard          probe, hop, watchdog, optional Telegram alerts
 ```
 
 9Router is not modified. Integration uses Proxy Pools and provider overrides.
@@ -42,11 +44,15 @@ container ocproxyhop
 3. The front proxy checks auth, opens SOCKS5 to usque, and forwards the target
    hostname.
 4. usque carries packets over MASQUE; traffic leaves from the WARP address.
-5. The relay closes a tunnel when the epoch changes or the connection is idle
-   for 10 minutes.
-6. While health is `degraded`, the front proxy holds new CONNECTs for up to
-   `FRONT_GRACE_S` seconds (default 45). After that the request still fails
-   with 502.
+   The front proxy dials the port named in `upstreams.json`, which always
+   points at the active slot.
+5. When the epoch changes (a hop), a relay that has been quiet for 2 s is
+   closed at once: it is a pooled keep-alive that would otherwise carry the
+   next request over the old IP. A relay still moving data may finish for up
+   to `HOP_DRAIN_S` (default 60). Any relay also closes after 10 idle minutes.
+6. While health is `degraded` (a repair, not a hop), the front proxy holds new
+   CONNECTs for up to `FRONT_GRACE_S` seconds (default 45). After that the
+   request still fails with 502.
 
 Other providers have no `proxyPoolId`, so they stay direct. `strictProxy` makes
 a proxy failure return 502 instead of falling back to the real IP.
@@ -92,16 +98,30 @@ the pool test still passes. The guard cuts the probe at `PROBE_TIMEOUT_S`
 (75 s) and treats it as `hang` only when `/api/health` still answers; a router
 that is actually down stays `upstream` and never causes a hop.
 
-Hop sequence:
+Hop sequence (make-before-break):
 
-1. Back up the usque config and record the old IP.
-2. Register a new identity into a staging config.
-3. Install the config, restart usque, and verify through SOCKS.
+1. Record the old IP from the active slot. Health stays `healthy` throughout;
+   the active slot keeps serving.
+2. Put an identity into the idle slot: a pre-registered spare if one is left,
+   otherwise a new registration (skipped while registration is backing off).
+3. Start usque on the idle slot and verify through its own SOCKS port.
 4. Success requires `warp=on`, a different `/64`, a bucket that is not marked
    burnt, and an HTTP response from `https://opencode.ai/` through the same
    SOCKS egress (any status counts; a CONNECT failure does not).
-5. Mark the old bucket burnt, increment the epoch, and save state.
-6. On failure, restore the old config and restart usque.
+5. Point `upstreams.json` at the new slot, mark the old bucket burnt, increment
+   the epoch, and save state. The old slot drains for `HOP_DRAIN_S`, then stops.
+6. On failure, stop the candidate and try the next identity. The serving slot
+   is never touched, so a failed hop costs nothing.
+
+Identities and registration:
+
+- `masque/spare/` keeps `SPARE_IDENTITIES` registered configs (default 2). A
+  background thread refills it, at most one registration per
+  `SPARE_REFILL_MIN_S`, outside the hop lock so it never delays a hop.
+- When usque cannot parse Cloudflare's reply (`invalid character 'e'`, the
+  plain-text `error code: 1015` rate-limit page), registration pauses for 10,
+  20, then 30 minutes. The hop result says `error_kind=rate_limited`; the
+  guard waits for the pause instead of counting failed hops.
 
 After a user wall, the guard rerolls first and then probes the new egress. A
 successful probe means the new address works; retry the request. If the same
@@ -135,6 +155,22 @@ Writes to 9Router:
   other user overrides.
 
 Ownership state is stored in `<state>/opencode-sync.json`.
+
+## Dashboard login
+
+The poll and the watchdog share one dashboard session. A failed login backs off
+(30 s, 60 s, 2 min, 5 min, or the server's `Retry-After` when longer): 9Router
+locks a source IP after five failed logins and extends the lock on each retry.
+The status code and server message are logged; a skipped attempt is not.
+
+## Alerts
+
+With `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (and `TELEGRAM_THREAD_ID` for a
+forum topic) the guard sends one message when a problem has lasted past its
+threshold, repeats at most every `ALERT_COOLDOWN_S`, and sends a recovery
+message when it clears: guard blind (login or watchdog failing,
+`ALERT_BLIND_AFTER_S`), 9Router down, egress degraded (`ALERT_EGRESS_AFTER_S`),
+failed-hop cap reached, registration rate limited, repeated probe auth failures.
 
 ## Pool watchdog
 

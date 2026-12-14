@@ -533,3 +533,128 @@ func TestParseHostPort(t *testing.T) {
 		}
 	}
 }
+
+func writeStoreEpoch(path string, epoch int) error {
+	doc, err := json.Marshal(EgressState{
+		ActiveProvider: "masque",
+		Health:         "healthy",
+		Epoch:          epoch,
+	})
+	if err != nil {
+		return err
+	}
+	// The store caches by mtime+size; make sure the change is seen.
+	if err := os.WriteFile(path, append(doc, ' '), 0o644); err != nil {
+		return err
+	}
+	later := time.Now().Add(time.Second)
+	return os.Chtimes(path, later, later)
+}
+
+func startDrainFront(t *testing.T, drain time.Duration) (frontAddr, echoAddr, statePath string, stop func()) {
+	t.Helper()
+	echo, stopEcho := startEcho(t)
+	upstream, stopUp := startSOCKS5Upstream(t)
+	upstreamsPath, st := writeStoreFiles(t, upstream, "healthy")
+	store := NewStore(upstreamsPath, st, nil)
+	front := NewFront(FrontConfig{
+		AuthUser:       "user",
+		AuthPass:       "pass",
+		DialTimeout:    time.Second,
+		IdleTimeout:    30 * time.Second,
+		DrainWindow:    drain,
+		DrainIdleAfter: 600 * time.Millisecond,
+	}, store)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _ = front.Serve(ctx, ln) }()
+	return ln.Addr().String(), echo, st, func() { cancel(); stopUp(); stopEcho() }
+}
+
+func dialEcho(t *testing.T, frontAddr, echoAddr string) net.Conn {
+	t.Helper()
+	conn, err := net.Dial("tcp", frontAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	socks5Handshake(t, conn, echoAddr)
+	return conn
+}
+
+func echoOnce(conn net.Conn) error {
+	if _, err := conn.Write([]byte("ping")); err != nil {
+		return err
+	}
+	got, err := readN(conn, 4)
+	if err == nil && string(got) != "ping" {
+		err = io.ErrUnexpectedEOF
+	}
+	return err
+}
+
+func TestDrainClosesIdleKeepAliveAfterHop(t *testing.T) {
+	frontAddr, echoAddr, statePath, stop := startDrainFront(t, 5*time.Second)
+	defer stop()
+	conn := dialEcho(t, frontAddr, echoAddr)
+	defer conn.Close()
+	if err := echoOnce(conn); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeStoreEpoch(statePath, 2); err != nil {
+		t.Fatal(err)
+	}
+	// Idle pooled connection: closed well before the 5 s drain window.
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	buf := make([]byte, 1)
+	if _, err := conn.Read(buf); err == nil {
+		t.Fatal("idle relay stayed open after the hop")
+	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Fatal("idle relay was not closed within 3s of the hop")
+	}
+}
+
+func TestDrainKeepsActiveRelayUntilWindowEnds(t *testing.T) {
+	frontAddr, echoAddr, statePath, stop := startDrainFront(t, 2*time.Second)
+	defer stop()
+	conn := dialEcho(t, frontAddr, echoAddr)
+	defer conn.Close()
+	if err := writeStoreEpoch(statePath, 2); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	// Keep data flowing: the relay must survive the hop for ~the window.
+	var lastOK time.Duration
+	for time.Since(start) < 4*time.Second {
+		if err := echoOnce(conn); err != nil {
+			break
+		}
+		lastOK = time.Since(start)
+		time.Sleep(150 * time.Millisecond)
+	}
+	if lastOK < 1500*time.Millisecond {
+		t.Fatalf("active relay closed too early (last ok after %v)", lastOK)
+	}
+	if lastOK > 3500*time.Millisecond {
+		t.Fatalf("active relay outlived the drain window (last ok after %v)", lastOK)
+	}
+}
+
+func TestDrainZeroClosesAtOnce(t *testing.T) {
+	f := &Front{cfg: FrontConfig{DrainWindow: 0, DrainIdleAfter: time.Second}}
+	c := newIdleConn(nil, time.Minute)
+	if !f.drainExpired(time.Now(), time.Now(), c) {
+		t.Fatal("DrainWindow=0 must close immediately")
+	}
+	f.cfg.DrainWindow = time.Minute
+	if f.drainExpired(time.Now(), time.Now(), c) {
+		t.Fatal("fresh activity inside the window must keep the relay")
+	}
+	c.lastActivity.Store(time.Now().Add(-2 * time.Second).UnixNano())
+	if !f.drainExpired(time.Now(), time.Now(), c) {
+		t.Fatal("an idle relay must close during a drain")
+	}
+}

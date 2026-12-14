@@ -8,10 +8,11 @@ WARP_STATE_DIR="${WARP_STATE_DIR:-/var/lib/ocproxyhop/warp}"
 OC_PROXYHOP_HOME="${OC_PROXYHOP_HOME:-/opt/ocproxyhop}"
 USQUE_BIN="${USQUE_BIN:-usque}"
 MASQUE_SOCKS_PORT="${MASQUE_SOCKS_PORT:-40000}"
+MASQUE_SOCKS_PORT_ALT="${MASQUE_SOCKS_PORT_ALT:-$((MASQUE_SOCKS_PORT + 1))}"
 CONTROL_HOST="${CONTROL_HOST:-127.0.0.1}"
 CONTROL_PORT="${CONTROL_PORT:-18080}"
 
-export WARP_STATE_DIR OC_PROXYHOP_HOME USQUE_BIN MASQUE_SOCKS_PORT
+export WARP_STATE_DIR OC_PROXYHOP_HOME USQUE_BIN MASQUE_SOCKS_PORT MASQUE_SOCKS_PORT_ALT
 export CONTROL_HOST CONTROL_PORT
 
 log() { echo "[egress] $*"; }
@@ -60,12 +61,15 @@ if [ -d "$WARP_STATE_DIR/masque.lock" ]; then
     || log "WARNING: cannot clear stale masque.lock"
 fi
 
-# The front proxy reads this on every connection; write it before control starts.
-python3 "$OC_PROXYHOP_HOME/egress.py" write-upstreams "$MASQUE_SOCKS_PORT" >/dev/null \
-  || fail "failed to write upstreams.json"
-# Keep the burnt registry and epoch across restarts; only health is reset.
+# Keep the burnt registry, epoch and active slot across restarts; only
+# health (and a stale drain) is reset. This also moves a pre-slot identity
+# into slot a so an upgrade does not need a new registration.
 python3 "$OC_PROXYHOP_HOME/egress.py" init-state degraded >/dev/null \
   || fail "failed to write egress-state.json"
+# The front proxy reads this on every connection; write it before control
+# starts. Without a port argument it points at the active slot.
+python3 "$OC_PROXYHOP_HOME/egress.py" write-upstreams >/dev/null \
+  || fail "failed to write upstreams.json"
 
-log "WARP MASQUE only: SOCKS 127.0.0.1:$MASQUE_SOCKS_PORT, control $CONTROL_HOST:$CONTROL_PORT"
+log "WARP MASQUE only: SOCKS slots 127.0.0.1:$MASQUE_SOCKS_PORT/$MASQUE_SOCKS_PORT_ALT, control $CONTROL_HOST:$CONTROL_PORT"
 exec python3 "$OC_PROXYHOP_HOME/control.py"
