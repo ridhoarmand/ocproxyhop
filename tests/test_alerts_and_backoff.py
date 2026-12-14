@@ -183,3 +183,81 @@ class TestUpdateAlerts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestHuntContinuation(unittest.TestCase):
+    """Reproduces 2026-12-14: smoke hop, new egress also spent, cooldown
+    "0s left", and a spent daily budget stalled the hunt until 00:00 UTC."""
+
+    LIMIT = ("limit", 429, "FreeUsageLimitError", 0, "oc/x-free", False, 0.0)
+    OK = ("ok", 200, "{}", 0, "oc/x-free", False, 0.0)
+
+    def run_cycle(self, probes, trigger, state, cfg, now):
+        events, hops = [], []
+        queue = list(probes)
+
+        def fake_hop(_cfg, payload=None):
+            hops.append(payload)
+            n = len(hops)
+            return True, {"ok": True, "old_ip": f"2a09:bac5:{n}::1",
+                          "new_ip": f"2a09:bac5:{n + 1}::1"}
+
+        orig = (guard.probe_with_fallback, guard.request_hop,
+                guard.fetch_free_models, guard.log)
+        guard.probe_with_fallback = lambda *a, **k: queue.pop(0)
+        guard.request_hop = fake_hop
+        guard.fetch_free_models = lambda _cfg: []
+        guard.log = lambda _l, event, **kw: events.append((event, kw))
+        try:
+            res = guard.probe_cycle(cfg, state, now=now, trigger=trigger)
+        finally:
+            (guard.probe_with_fallback, guard.request_hop,
+             guard.fetch_free_models, guard.log) = orig
+        return res, [e for e, _ in events], hops
+
+    def cfg(self):
+        return guard.Config(probe_model="oc/x-free", probe_daily_budget=40,
+                            state_file=os.path.join(tempfile.mkdtemp(), "s.json"))
+
+    def test_short_cooldown_is_waited_out_inside_the_cycle(self):
+        cfg, now = self.cfg(), 1_764_547_200.0
+        # A hop just succeeded 4 s ago (hunting): the hunt gap is 12 s.
+        state = guard.HopState(last_hop_at=now - 4, last_ok_hop_at=now - 4,
+                               probes_today=40)
+        res, names, hops = self.run_cycle([self.LIMIT, self.OK], "hunt", state, cfg, now)
+        self.assertIn("hop_wait_cooldown", names)
+        self.assertNotIn("hop_skipped", names)
+        self.assertNotIn("probe_budget_exhausted", names)
+        self.assertEqual(len(hops), 1)
+        self.assertEqual(res["classification"], "ok")
+        self.assertFalse(res["followup"])
+
+    def test_deferred_hop_asks_for_budget_exempt_followup(self):
+        cfg, now = self.cfg(), 1_764_547_200.0
+        # A failed hop 10 s ago: backoff (180 s) is too long to wait inline.
+        state = guard.HopState(last_hop_at=now - 10, last_failure_at=now - 10,
+                               failed_hops=1)
+        res, names, hops = self.run_cycle([self.LIMIT], "periodic", state, cfg, now)
+        self.assertIn("hop_skipped", names)
+        self.assertEqual(hops, [])
+        self.assertTrue(res["followup"])
+        # The follow-up runs even with the daily budget spent.
+        state.probes_today = 99
+        later = now + res["next_delay_s"]
+        res2, names2, hops2 = self.run_cycle([self.LIMIT, self.OK], "hunt",
+                                             state, cfg, later)
+        self.assertNotIn("probe_budget_exhausted", names2)
+        self.assertEqual(len(hops2), 1)
+
+    def test_failed_hop_cap_does_not_loop(self):
+        cfg, now = self.cfg(), 1_764_547_200.0
+        state = guard.HopState(failed_hops=cfg.max_failed_hops)
+        res, _names, _hops = self.run_cycle([self.LIMIT], "periodic", state, cfg, now)
+        self.assertFalse(res["followup"])
+
+    def test_rate_limited_block_schedules_after_block(self):
+        cfg, now = self.cfg(), 1_764_547_200.0
+        state = guard.HopState(hop_blocked_until=now + 600)
+        res, _names, _hops = self.run_cycle([self.LIMIT], "periodic", state, cfg, now)
+        self.assertTrue(res["followup"])
+        self.assertGreaterEqual(res["next_delay_s"], 600)

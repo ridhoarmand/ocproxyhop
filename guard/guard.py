@@ -559,6 +559,27 @@ def decide_hop(classification: str, state: HopState, cfg: Config, now: float) ->
     return True, "limit detected, cooldown/backoff passed"
 
 
+def short_cooldown_left(state: HopState, cfg: Config, now: float) -> float:
+    """Seconds left on a hunt cooldown worth waiting out inside the cycle.
+
+    A probe that finds the new egress spent a few seconds after a hop used
+    to hit "cooldown (0s left)", end the cycle, and leave the next try to a
+    later (budget-limited) probe. Returns 0 when nothing short is pending.
+    """
+    if state.pause_until and now < state.pause_until:
+        return 0.0
+    if state.hop_blocked_until and now < state.hop_blocked_until:
+        return 0.0
+    if state.failed_hops >= cfg.max_failed_hops or not state.last_hop_at:
+        return 0.0
+    hunting = bool(state.last_ok_hop_at) and (now - state.last_ok_hop_at) <= cfg.rewall_s
+    cooldown = cfg.hunt_gap_s if hunting else cfg.cooldown_s
+    left = cooldown - (now - state.last_hop_at)
+    if 0 < left <= cfg.hunt_gap_s + 1:
+        return left
+    return 0.0
+
+
 def record_hop_result(state: HopState, ok: bool, now: float, old_prefix: str = "",
                       back_at: float | None = None,
                       result: dict | None = None) -> HopState:
@@ -1614,6 +1635,11 @@ def probe_cycle(cfg: Config, state: HopState, last_working_model: str = "",
     model_used, used_stream, back_at = "", False, 0.0
     next_delay = cfg.probe_interval_s
     rate_retried = False
+    # True when the cycle ends with the egress known spent/hung and a hop
+    # still pending (cooldown, backoff, or verification of a new egress).
+    # The run loop then schedules a budget-exempt "hunt" probe: the daily
+    # budget is for idle checks and must never stall a hunt.
+    followup = False
     # A user error is the one signal that this egress is not serving the
     # user right now. openhop rerolls first and verifies with its own chat
     # afterwards; probing an egress that already failed the user's request
@@ -1785,7 +1811,22 @@ def probe_cycle(cfg: Config, state: HopState, last_working_model: str = "",
                 note=f"{state.spent_streak} spent/hung egresses in a row; pausing {cfg.backoff_s}s "
                      "before the next hunt")
         allowed, reason = decide_hop(classification, state, cfg, now)
+        if not allowed and reason.startswith("cooldown"):
+            wait = short_cooldown_left(state, cfg, now)
+            if wait > 0:
+                log("info", "hop_wait_cooldown", wait_s=round(wait, 1),
+                    note="the egress is spent and the hunt cooldown ends in "
+                         "seconds; waiting instead of ending the cycle")
+                if real_clock:
+                    time.sleep(wait + 0.5)
+                    now = time.time()
+                else:
+                    now += wait + 0.5
+                allowed, reason = decide_hop(classification, state, cfg, now)
         if not allowed:
+            # Follow up only on blockers that end by themselves soon; a
+            # pause or the failed-hop cap must not turn into a probe loop.
+            followup = reason.startswith(("cooldown", "backoff", "WARP registration"))
             log("warn", "hop_skipped", reason=reason, body=snippet[:200])
             # Schedule the next probe for when a hop is allowed again,
             # not after the full interval. A failed hop owns a longer
@@ -1794,7 +1835,11 @@ def probe_cycle(cfg: Config, state: HopState, last_working_model: str = "",
                 now - state.last_ok_hop_at) <= cfg.rewall_s
             backoff_left = (cfg.backoff_s - (now - state.last_failure_at)
                             if state.last_failure_at else 0)
-            if backoff_left > 0 and not hunting:
+            blocked_left = (state.hop_blocked_until - now
+                            if state.hop_blocked_until else 0)
+            if blocked_left > 0:
+                next_delay = int(blocked_left) + 1
+            elif backoff_left > 0 and not hunting:
                 next_delay = max(1, int(backoff_left))
             else:
                 waits = [cfg.hunt_gap_s]
@@ -1876,7 +1921,9 @@ def probe_cycle(cfg: Config, state: HopState, last_working_model: str = "",
             "hopped": hopped, "hop_ok": hop_ok, "next_delay_s": int(next_delay),
             "last_working_model": last_working_model, "back_at": back_at,
             "spent_streak": state.spent_streak,
-            "hunt_hops": hunt_hops}
+            "hunt_hops": hunt_hops,
+            "followup": bool(followup or (
+                hopped and classification in ("limit", "hang", "proxy", "blocked")))}
 
 def touch_heartbeat(cfg: Config) -> None:
     """Write the heartbeat file for the Docker HEALTHCHECK."""
@@ -2010,6 +2057,7 @@ def run(cfg: Config) -> int:
             blind_after_s=cfg.alert_blind_after_s,
             cooldown_s=alerter.cooldown_s)
     auth_streak = 0
+    hunt_pending = False
     if cfg.watchdog_enabled and not cfg.router_password:
         log("error", "watchdog_no_password",
             note="ROUTER_PASSWORD is empty; the pool watchdog cannot log in "
@@ -2037,7 +2085,7 @@ def run(cfg: Config) -> int:
             next_watchdog = time.time() + cfg.watchdog_interval_s
 
         probe_now = cfg.probe_enabled and now >= next_probe
-        probe_trigger = "periodic"
+        probe_trigger = "hunt" if hunt_pending else "periodic"
         if startup_trigger:
             probe_now = cfg.probe_enabled
             probe_trigger = startup_trigger
@@ -2057,6 +2105,7 @@ def run(cfg: Config) -> int:
                                  trigger=probe_trigger,
                                  user_model=state.last_user_error_model)
             startup_trigger = ""
+            hunt_pending = bool(result.get("followup"))
             auth_streak = auth_streak + 1 if result["classification"] == "auth" else 0
             last_working_model = result["last_working_model"]
             state.last_probe_end_at = time.time()
