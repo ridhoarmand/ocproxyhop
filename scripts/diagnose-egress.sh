@@ -88,7 +88,7 @@ if [ "$MODE" = "docker" ]; then
   echo ""
   echo "== recent usque log =="
   docker exec "$CONTAINER" sh -c \
-    'tail -n 8 /var/lib/ocproxyhop/warp/masque/usque.log 2>/dev/null || echo "(no log yet)"'
+    'for f in /var/lib/ocproxyhop/warp/masque/slot-*/usque.log; do [ -f "$f" ] && { echo "-- $f"; tail -n 8 "$f"; }; done; ls /var/lib/ocproxyhop/warp/masque/slot-*/usque.log >/dev/null 2>&1 || echo "(no log yet)"'
 
   echo ""
   echo "== outbound UDP test (DNS from the container) =="

@@ -16,8 +16,11 @@ RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOARC
 FROM ${ALPINE_IMAGE}
 
 ARG TARGETARCH
-ARG USQUE_VERSION=v4.2.1
-ARG USQUE_SHA256=4117e20695078af9c11edecd1a826c009bbc7ea0b7f64458612b4198910bc313
+# Pinned usque release. .github/workflows/usque-bump.yml opens a PR that
+# updates these three lines from the release's checksums.txt.
+ARG USQUE_VERSION=v4.3.0
+ARG USQUE_SHA256_AMD64=e6e106a5dbf65d21c6eb0d041567b51da697ab0f80b53bad1da282692e633a01
+ARG USQUE_SHA256_ARM64=9ab843a33c8ba35b298121a7aa0677a4b46fd03c6b3c442c890719a407743a8c
 
 ENV PYTHONUNBUFFERED=1 \
     OC_PROXYHOP_HOME=/opt/ocproxyhop \
@@ -31,6 +34,7 @@ ENV PYTHONUNBUFFERED=1 \
     CONTROL_PORT=18080 \
     CONTROL_HOST=127.0.0.1 \
     MASQUE_SOCKS_PORT=40000 \
+    MASQUE_SOCKS_PORT_ALT=40001 \
     MASQUE_SHIM_PORT=18081 \
     WARP_STATE_DIR=/var/lib/ocproxyhop/warp \
     GUARD_STATE_FILE=/var/lib/ocproxyhop/guard/state.json
@@ -38,16 +42,17 @@ ENV PYTHONUNBUFFERED=1 \
 RUN apk add --no-cache python3 curl ca-certificates tini \
     && python3 --version
 
-# Pinned usque release; the archive is verified before extraction.
+# The archive is verified against the pinned SHA-256 before extraction.
 RUN set -eu; \
     arch="${TARGETARCH:-amd64}"; \
-    if [ "$arch" != "amd64" ]; then \
-      echo "usque is pinned for linux_amd64 only; add a version and SHA-256 for $arch first" >&2; \
-      exit 1; \
-    fi; \
+    case "$arch" in \
+      amd64) sha="${USQUE_SHA256_AMD64}" ;; \
+      arm64) sha="${USQUE_SHA256_ARM64}" ;; \
+      *) echo "usque is pinned for amd64 and arm64 only; add a SHA-256 for $arch first" >&2; exit 1 ;; \
+    esac; \
     curl -fsSL -o /tmp/usque.zip \
-      "https://github.com/Diniboy1123/usque/releases/download/${USQUE_VERSION}/usque_${USQUE_VERSION#v}_linux_amd64.zip"; \
-    echo "${USQUE_SHA256}  /tmp/usque.zip" | sha256sum -c -; \
+      "https://github.com/Diniboy1123/usque/releases/download/${USQUE_VERSION}/usque_${USQUE_VERSION#v}_linux_${arch}.zip"; \
+    echo "${sha}  /tmp/usque.zip" | sha256sum -c -; \
     python3 -c "import zipfile; z=zipfile.ZipFile('/tmp/usque.zip'); z.extract('usque', '/tmp/usque-extract')"; \
     install -m 0755 /tmp/usque-extract/usque /usr/local/bin/usque; \
     rm -rf /tmp/usque.zip /tmp/usque-extract; \
@@ -58,14 +63,14 @@ RUN adduser -D -u 10001 -s /sbin/nologin ocproxyhop \
     && chown -R ocproxyhop:ocproxyhop /var/lib/ocproxyhop /opt/ocproxyhop
 
 COPY --chown=ocproxyhop:ocproxyhop warp-proxy/control.py warp-proxy/egress.py \
-     warp-proxy/masque_shim.py guard/guard.py /opt/ocproxyhop/
+     warp-proxy/masque_shim.py guard/guard.py guard/alert.py /opt/ocproxyhop/
 COPY warp-proxy/entrypoint.sh /usr/local/bin/
 COPY --from=gobuild /out/ocproxyhop /usr/local/bin/ocproxyhop
 RUN chmod 644 /opt/ocproxyhop/*.py \
     && chmod 755 /usr/local/bin/entrypoint.sh /usr/local/bin/ocproxyhop \
     && python3 -m py_compile /opt/ocproxyhop/control.py \
         /opt/ocproxyhop/egress.py /opt/ocproxyhop/masque_shim.py \
-        /opt/ocproxyhop/guard.py
+        /opt/ocproxyhop/guard.py /opt/ocproxyhop/alert.py
 
 USER ocproxyhop
 WORKDIR /opt/ocproxyhop

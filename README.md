@@ -35,10 +35,18 @@ with 502.
   the guard probes the new egress. Periodic probes catch limits before a user
   request. A hop replaces the WARP identity and verifies `warp=on` with a
   different IPv6 `/64`.
+- **Smooth hops.** A hop is make-before-break: the new identity starts on a
+  second usque slot and is verified while the old one keeps serving. New
+  requests switch at once; responses already streaming finish on the old
+  egress (`HOP_DRAIN_S`). Spare identities are pre-registered so a hop rarely
+  waits on WARP registration, which Cloudflare rate-limits.
 - **Catalog sync.** Free model IDs and the `x-opencode-client` header are kept
   in sync with the upstream OpenCode catalog.
 - **Watchdog.** Pool state, Strict Proxy, and the provider binding are checked
   periodically so a proxy failure cannot silently become a direct path.
+- **Alerts (optional).** With a Telegram bot token, the guard reports when it
+  cannot log in to 9Router, the egress stays down, hops keep failing, or WARP
+  registration is rate limited, and again when each problem clears.
 
 ## Quick start
 
@@ -51,7 +59,7 @@ Requirements:
 
 ```bash
 cp .env.example .env
-# set ROUTER_PASSWORD
+# set ROUTER_PASSWORD; uncomment anything else you change
 # On Linux, match the Docker socket group:
 # DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)
 docker login ghcr.io   # package is private; use a PAT with read:packages
@@ -64,8 +72,13 @@ Once egress is healthy, open the 9Router dashboard and connect the
 **OpenCode Free** provider once. The pool and binding are created automatically.
 
 Portainer: add the `ghcr.io` registry with a `read:packages` PAT, then
-**Stacks -> Add stack**, paste `docker-compose.yml`, set `ROUTER_PASSWORD`, and
-deploy.
+**Stacks -> Add stack**, paste `docker-compose.yml`, add `ROUTER_PASSWORD` (and
+only the other variables you change) under **Environment variables**, and
+deploy. Portainer writes them to `stack.env`, which the compose file passes to
+the container. If 9Router is on a named external network, add that network to
+the service.
+
+The image is published for `linux/amd64` and `linux/arm64`.
 
 Local build:
 
@@ -77,7 +90,8 @@ OC_IMAGE_TAG=local docker compose up -d
 
 ## Configuration
 
-Every variable is listed in `.env.example`. The ones changed most often:
+Every variable is listed in `.env.example` with its default. The compose file
+does not repeat them: set only what you change. The ones changed most often:
 
 | Variable | Default | Description |
 |---|---|---|
@@ -89,8 +103,10 @@ Every variable is listed in `.env.example`. The ones changed most often:
 | `PROXY_PASS` | generated | Front proxy password, stored in the state volume |
 | `HOP_TOKEN` | generated | Bearer token for the control `/hop` endpoint |
 | `PROXY_URL` | empty | Full pool URL when auto-discovery picks the wrong host |
-| `PROXY_PUBLISH_ADDR` / `PROXY_PUBLISH_PORT` | `0.0.0.0` / `1080` | Host fallback for the front proxy |
-| `FRONT_GRACE_S` | `45` | Hold new CONNECTs during hop/repair; `0` = disabled |
+| `PROXY_PUBLISH_ADDR` / `PROXY_PUBLISH_PORT` | `127.0.0.1` / `1080` | Host fallback for the front proxy; `0.0.0.0` only when 9Router is on another host |
+| `FRONT_GRACE_S` | `45` | Hold new CONNECTs during a repair; `0` = disabled |
+| `HOP_DRAIN_S` | `60` | After a hop, streaming responses finish on the old egress for up to this long; idle keep-alives close at once; `0` = cut at once |
+| `SPARE_IDENTITIES` / `SPARE_REFILL_MIN_S` | `2` / `300` | Pre-registered WARP identities and the minimum gap between registrations |
 | `MASQUE_HTTP2` | empty | `1` = MASQUE over TCP/443 |
 | `TARGET_URL` | `https://opencode.ai/` | A hop must get an HTTP response from this URL through the new egress |
 | `MASQUE_UPSTREAM_PROXY` | empty | `http://host:port` for networks with a forced HTTP proxy |
@@ -104,6 +120,8 @@ Every variable is listed in `.env.example`. The ones changed most often:
 | `LOGS_POLL_INTERVAL_S` | `10` | Request-details poll interval |
 | `WATCHDOG_INTERVAL_S` | `300` | Pool and binding verification interval |
 | `OC_IMAGE_TAG` | `latest` | Image tag; use a previous SHA to roll back |
+| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` / `TELEGRAM_THREAD_ID` | empty | Optional alerts; off while the token is empty. The thread id targets a forum topic |
+| `ALERT_BLIND_AFTER_S` / `ALERT_EGRESS_AFTER_S` / `ALERT_COOLDOWN_S` | `900` / `300` / `1800` | Alert thresholds and repeat gap |
 
 Manual mode: set `AUTOSETUP_ENABLED=false` and `NINE_ROUTER_API_KEY`, then
 create the pool in 9Router with URL
@@ -140,6 +158,9 @@ docker exec ocproxyhop sh -c \
 ./scripts/diagnose-egress.sh docker
 ```
 
+`/status` also shows the active slot, the slot still draining, the number of
+spare identities, and any WARP registration backoff.
+
 Update the image:
 
 ```bash
@@ -148,6 +169,11 @@ docker compose up -d
 ```
 
 Roll back by setting `OC_IMAGE_TAG` to a previous SHA and deploying again.
+
+The pinned `usque` version is updated by a pull request: the `usque-bump`
+workflow checks for a new release daily, pins its amd64/arm64 SHA-256 from the
+release's `checksums.txt`, and runs the test and smoke jobs on the branch. A new
+major version is marked `[MAJOR]`. Nothing is merged automatically.
 
 ## Troubleshooting
 
@@ -170,6 +196,15 @@ Roll back by setting `OC_IMAGE_TAG` to a previous SHA and deploying again.
   and pauses after repeated failures. The quota usually resets around 01:05 UTC.
 - **Free models are missing.** Sync needs `ROUTER_PASSWORD` and outbound access
   to `opencode.ai`. Check the `[opencode-sync]` logs.
+- **`hop_result` with `error_kind=rate_limited`.** Cloudflare is
+  rate-limiting WARP registration from this host. Registration pauses for 10,
+  20, then 30 minutes; hops use spare identities in the meantime and the guard
+  does not count these as failed hops. Lower hop pressure or raise
+  `SPARE_IDENTITIES` if it repeats.
+- **`logs_poll_login_failed` / `watchdog_degraded` with `http_status=429`.**
+  9Router locked the guard out after failed logins (wrong `ROUTER_PASSWORD`, or
+  a password change). The guard backs off and logs the server message; fix the
+  password and the lock clears by itself.
 - **Container restarts repeatedly.** Usually 9Router is not healthy yet or the
   Docker GID is wrong. With the published-port fallback, make sure port `1080`
   is reachable from 9Router.
@@ -191,7 +226,7 @@ go vet ./...
 go test ./...
 python -m unittest discover -s tests
 python -m py_compile warp-proxy/egress.py warp-proxy/control.py \
-  warp-proxy/masque_shim.py guard/guard.py
+  warp-proxy/masque_shim.py guard/guard.py guard/alert.py
 sh -n warp-proxy/entrypoint.sh scripts/diagnose-egress.sh
 ```
 
@@ -205,7 +240,7 @@ Layout:
 cmd/ocproxyhop/        supervisor, front proxy, autosetup
 internal/              config, discovery, router, proxy, state
 warp-proxy/            MASQUE egress, control hop, shim
-guard/                 probe, limit classification, hop, watchdog
+guard/                 probe, limit classification, hop, watchdog, alerts
 proxy-image/           Dockerfile
 scripts/               diagnostics
 examples/              sample OpenCode config
@@ -217,8 +252,8 @@ tests/                 Python unit tests
 - Mounting the Docker socket gives the container access to the host Docker API.
   If that is not acceptable, set `DOCKER_DISCOVERY=false`, remove the mount, and
   use the published-port fallback.
-- Restrict port `1080` to `127.0.0.1` or a firewall when it is only used by one
-  host.
+- Port `1080` is published on `127.0.0.1` by default. Publish it on `0.0.0.0`
+  only when 9Router runs on another host, and firewall it.
 - IP rotation is not a guarantee. If every bucket is already spent, or the limit
   is tied to a session or fingerprint, a hop will not help.
 - This proxy only controls the egress. Unlike openhop, it cannot type

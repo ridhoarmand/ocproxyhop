@@ -1,0 +1,101 @@
+name: usque-bump
+
+# Daily check for a new usque release. When one exists, open (or update) a
+# pull request that pins the new version and its SHA-256 for amd64 and
+# arm64, taken from the release's checksums.txt. Nothing is merged or
+# published automatically: the docker workflow is dispatched on the PR
+# branch so its test + smoke results show on the PR.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the latest usque release
+        id: rel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          current="$(sed -n 's/^ARG USQUE_VERSION=//p' proxy-image/Dockerfile)"
+          latest="$(gh api repos/Diniboy1123/usque/releases/latest --jq .tag_name)"
+          echo "current=$current latest=$latest"
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          if [ -z "$latest" ] || [ "$latest" = "$current" ]; then
+            echo "update=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Only move forward (a re-tagged older release must not downgrade).
+          newest="$(printf '%s\n%s\n' "${current#v}" "${latest#v}" | sort -V | tail -1)"
+          if [ "$newest" != "${latest#v}" ]; then
+            echo "update=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          major_cur="$(echo "${current#v}" | cut -d. -f1)"
+          major_new="$(echo "${latest#v}" | cut -d. -f1)"
+          echo "major=$([ "$major_cur" != "$major_new" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "update=true" >> "$GITHUB_OUTPUT"
+
+      - name: Pin version and checksums
+        if: steps.rel.outputs.update == 'true'
+        env:
+          V: ${{ steps.rel.outputs.latest }}
+        run: |
+          set -eu
+          curl -fsSL -o checksums.txt \
+            "https://github.com/Diniboy1123/usque/releases/download/${V}/checksums.txt"
+          amd64="$(awk -v f="usque_${V#v}_linux_amd64.zip" '$2==f{print $1}' checksums.txt)"
+          arm64="$(awk -v f="usque_${V#v}_linux_arm64.zip" '$2==f{print $1}' checksums.txt)"
+          rm -f checksums.txt
+          for sum in "$amd64" "$arm64"; do
+            echo "$sum" | grep -Eq '^[0-9a-f]{64}$' || { echo "missing checksum"; exit 1; }
+          done
+          sed -i \
+            -e "s/^ARG USQUE_VERSION=.*/ARG USQUE_VERSION=${V}/" \
+            -e "s/^ARG USQUE_SHA256_AMD64=.*/ARG USQUE_SHA256_AMD64=${amd64}/" \
+            -e "s/^ARG USQUE_SHA256_ARM64=.*/ARG USQUE_SHA256_ARM64=${arm64}/" \
+            proxy-image/Dockerfile
+          git diff --stat
+
+      - name: Open pull request
+        if: steps.rel.outputs.update == 'true'
+        id: pr
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: bot/usque-${{ steps.rel.outputs.latest }}
+          delete-branch: true
+          commit-message: "chore(image): bump usque to ${{ steps.rel.outputs.latest }}"
+          title: >-
+            ${{ steps.rel.outputs.major == 'true' && '[MAJOR] ' || '' }}chore(image): bump usque
+            ${{ steps.rel.outputs.current }} -> ${{ steps.rel.outputs.latest }}
+          labels: ${{ steps.rel.outputs.major == 'true' && 'dependencies,major' || 'dependencies' }}
+          body: |
+            Pins usque **${{ steps.rel.outputs.latest }}** (was ${{ steps.rel.outputs.current }}).
+            The amd64 and arm64 SHA-256 values come from the release's `checksums.txt`.
+
+            Release notes: https://github.com/Diniboy1123/usque/releases/tag/${{ steps.rel.outputs.latest }}
+
+            ${{ steps.rel.outputs.major == 'true' && '**Major version.** Check that `register -a -n`, `-c`, and `socks -b -p --http2 --insecure` still behave the same, and that existing configs in the state volume still load, before merging.' || '' }}
+
+            The `docker` workflow (test + smoke, no publish) runs on this branch.
+            Merging to `main` publishes the image. Nothing is merged automatically.
+
+      - name: Run test + smoke on the PR branch
+        # A PR opened with GITHUB_TOKEN does not trigger workflows by itself;
+        # workflow_dispatch is the exception.
+        if: steps.pr.outputs.pull-request-operation == 'created' || steps.pr.outputs.pull-request-operation == 'updated'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run docker.yml --ref "bot/usque-${{ steps.rel.outputs.latest }}"
