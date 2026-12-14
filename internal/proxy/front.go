@@ -13,6 +13,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -29,6 +30,14 @@ type FrontConfig struct {
 	// GraceWindow holds a new CONNECT while the egress is known to be
 	// rotating or repairing. Zero disables the wait.
 	GraceWindow time.Duration
+	// DrainWindow lets a connection that is still moving data finish on
+	// the previous egress after a hop (epoch change). Zero closes every
+	// relay at once, the pre-drain behavior.
+	DrainWindow time.Duration
+	// DrainIdleAfter: during a drain, a relay quiet for this long is a
+	// pooled keep-alive, not an in-flight response, and is closed so it
+	// cannot carry a new request over the old egress. Default 2s.
+	DrainIdleAfter time.Duration
 }
 
 // Front is the TCP server that accepts SOCKS5 and HTTP CONNECT.
@@ -44,6 +53,9 @@ func NewFront(cfg FrontConfig, store *Store) *Front {
 	}
 	if cfg.DialTimeout <= 0 {
 		cfg.DialTimeout = 15 * time.Second
+	}
+	if cfg.DrainIdleAfter <= 0 {
+		cfg.DrainIdleAfter = 2 * time.Second
 	}
 	return &Front{cfg: cfg, store: store}
 }
@@ -224,14 +236,19 @@ func closeWrite(conn net.Conn) {
 	}
 }
 
-// relay copies bytes in both directions. It closes the tunnel when the egress
-// epoch changes (so an old 9Router/wreq connection cannot keep using the old
-// IP) or when the connection is idle for too long.
+// relay copies both directions until either side ends, the connection is
+// idle for too long, or a hop retires the egress it was opened on.
+//
+// After a hop (epoch change) an idle relay is closed at once: it is a pooled
+// 9Router/wreq keep-alive that would otherwise carry the next request over
+// the old IP. A relay that is still moving data (a streaming response) may
+// finish for up to DrainWindow; the egress layer keeps the old tunnel up
+// for the same window.
 func (f *Front) relay(client, upstream net.Conn) {
 	startEpoch := f.store.Epoch()
 	idle := f.cfg.IdleTimeout
-	a := &idleConn{Conn: client, idle: idle}
-	b := &idleConn{Conn: upstream, idle: idle}
+	a := newIdleConn(client, idle)
+	b := newIdleConn(upstream, idle)
 
 	done := make(chan error, 2)
 	var once sync.Once
@@ -252,8 +269,9 @@ func (f *Front) relay(client, upstream net.Conn) {
 		done <- err
 	}()
 
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
+	var drainStart time.Time
 	for i := 0; i < 2; {
 		select {
 		case err := <-done:
@@ -265,8 +283,14 @@ func (f *Front) relay(client, upstream net.Conn) {
 				return
 			}
 			i++
-		case <-ticker.C:
-			if f.store.Epoch() != startEpoch {
+		case now := <-ticker.C:
+			if drainStart.IsZero() {
+				if f.store.Epoch() == startEpoch {
+					continue
+				}
+				drainStart = now
+			}
+			if f.drainExpired(now, drainStart, a, b) {
 				closeAll()
 				return
 			}
@@ -275,15 +299,41 @@ func (f *Front) relay(client, upstream net.Conn) {
 	closeAll()
 }
 
-// idleConn refreshes the read deadline before every Read.
+// drainExpired reports whether a relay on a retired egress must close now.
+func (f *Front) drainExpired(now, drainStart time.Time, conns ...*idleConn) bool {
+	if f.cfg.DrainWindow <= 0 || now.Sub(drainStart) >= f.cfg.DrainWindow {
+		return true
+	}
+	var last int64
+	for _, c := range conns {
+		if t := c.lastActivity.Load(); t > last {
+			last = t
+		}
+	}
+	return now.Sub(time.Unix(0, last)) >= f.cfg.DrainIdleAfter
+}
+
+// idleConn refreshes the read deadline before every Read and records when
+// data last arrived.
 type idleConn struct {
 	net.Conn
-	idle time.Duration
+	idle         time.Duration
+	lastActivity atomic.Int64
+}
+
+func newIdleConn(conn net.Conn, idle time.Duration) *idleConn {
+	c := &idleConn{Conn: conn, idle: idle}
+	c.lastActivity.Store(time.Now().UnixNano())
+	return c
 }
 
 func (c *idleConn) Read(p []byte) (int, error) {
 	_ = c.Conn.SetReadDeadline(time.Now().Add(c.idle))
-	return c.Conn.Read(p)
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.lastActivity.Store(time.Now().UnixNano())
+	}
+	return n, err
 }
 
 func (c *idleConn) CloseWrite() error {

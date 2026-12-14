@@ -6,11 +6,15 @@ Endpoints (bound to CONTROL_HOST:CONTROL_PORT, never published):
                     Read-only: only the reconciler probes the tunnel.
   GET  /status   -> live egress probe + burnt /64 registry + epoch.
   POST /hop      -> rotate to a fresh WARP identity and verify the new /64.
+                    Make-before-break: the serving tunnel stays up until
+                    the new one is verified, then drains for HOP_DRAIN_S.
                     Body (optional):
                       {"reason": "limit", "back_at": 176..., "burnt_ip": "..."}
 
 The reconciler runs in a background thread: it keeps usque alive, repairs a
-dead tunnel, and registers a new identity only after repeated failures. It
+dead tunnel, and registers a new identity only after repeated failures. A
+second thread keeps SPARE_IDENTITIES pre-registered so a hop rarely has to
+call the (rate limited) WARP registration API. It
 never logs a healthy heartbeat, so a 1 s Docker healthcheck cannot spam the
 container log.
 
@@ -38,6 +42,7 @@ TOKEN = os.environ.get("HOP_TOKEN", "")
 ENSURE_OK_S = int(os.environ.get("CONTROL_ENSURE_OK_S", "60"))
 ENSURE_BAD_S = int(os.environ.get("CONTROL_ENSURE_BAD_S", "10"))
 REPAIR_LOG_EVERY_S = int(os.environ.get("CONTROL_REPAIR_LOG_EVERY_S", "600"))
+SPARE_CHECK_S = int(os.environ.get("SPARE_CHECK_S", "30"))
 
 _stop = threading.Event()
 _hop_lock = threading.Lock()
@@ -75,7 +80,10 @@ def reconcile_once() -> None:
                 _last_repair_log = now
                 log("egress_repaired", action=action, ok=bool(result.get("ok")),
                     ip=(result.get("egress") or {}).get("ip", ""),
-                    error=str(result.get("error", ""))[:200])
+                    source=result.get("source", ""),
+                    error_kind=result.get("error_kind", ""),
+                    error=str(result.get("error", "")
+                              or (result.get("egress") or {}).get("error", ""))[:200])
     except Exception as exc:  # a broken reconciler must not kill the endpoint
         log("reconcile_error", error=str(exc)[:300])
     finally:
@@ -89,6 +97,32 @@ def reconciler() -> None:
         interval = ENSURE_OK_S if _health_from_state(after) == "healthy" else ENSURE_BAD_S
         # Wake up promptly when a hop is requested, but never spin.
         _stop.wait(max(2, interval))
+
+
+def spare_keeper() -> None:
+    """Keep pre-registered identities ready; log only on changes."""
+    last_note = ""
+    while not _stop.is_set():
+        try:
+            res = egress.refill_spare()
+            action = str(res.get("action", ""))
+            if action in ("added", "failed") or (
+                    action == "backoff" and last_note != "backoff"):
+                log("spare_" + action, spares=res.get("spares"),
+                    kind=res.get("kind", ""), error=res.get("error", ""),
+                    backoff_s=res.get("backoff_s"))
+            last_note = action
+        except Exception as exc:
+            log("spare_error", error=str(exc)[:300])
+        _stop.wait(max(5, SPARE_CHECK_S))
+
+
+def _schedule_drain_end(drain_s: int) -> None:
+    if drain_s <= 0:
+        return
+    timer = threading.Timer(drain_s + 1, egress.finish_drain_locked)
+    timer.daemon = True
+    timer.start()
 
 
 def request_hop(payload: dict) -> dict:
@@ -108,6 +142,13 @@ def request_hop(payload: dict) -> dict:
     result = egress.masque_hop(state=state, back_at=back_at, now=now)
     result.setdefault("provider", "masque")
     result.setdefault("active_provider", "masque")
+    if result.get("ok"):
+        _schedule_drain_end(int(result.get("drain_s") or 0))
+    log("hop", ok=bool(result.get("ok")), reason=reason,
+        slot=result.get("slot"), used_spare=result.get("used_spare"),
+        switch_ms=result.get("switch_ms"), attempts=result.get("attempts"),
+        error_kind=result.get("error_kind", ""),
+        error=str(result.get("error", ""))[:200])
     return result
 
 
@@ -187,6 +228,8 @@ def main() -> int:
     thread = threading.Thread(target=reconciler, name="warp-reconciler",
                               daemon=True)
     thread.start()
+    threading.Thread(target=spare_keeper, name="warp-spares",
+                     daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     server.daemon_threads = True
 
@@ -206,7 +249,7 @@ def main() -> int:
         # usque runs in its own session so a crashed control cannot take the
         # tunnel down; on a clean stop, take it down explicitly.
         try:
-            egress.stop_masque()
+            egress.stop_all_masque()
         except Exception:
             pass
     return 0

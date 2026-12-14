@@ -60,6 +60,9 @@ type Config struct {
 	// FrontGrace is how long a new CONNECT waits while the egress is
 	// rotating/repairing before it fails closed.
 	FrontGrace time.Duration
+	// HopDrain is how long a relay that is still moving data may finish on
+	// the previous egress after a hop. 0 = close at once.
+	HopDrain time.Duration
 
 	HopToken string
 
@@ -128,6 +131,7 @@ func Load() Config {
 		FrontHost:  env("FRONT_PROXY_HOST", "0.0.0.0"),
 		FrontPort:  proxyPort,
 		FrontGrace: time.Duration(envInt("FRONT_GRACE_S", 45)) * time.Second,
+		HopDrain:   time.Duration(envInt("HOP_DRAIN_S", 60)) * time.Second,
 
 		HopToken: os.Getenv("HOP_TOKEN"),
 
