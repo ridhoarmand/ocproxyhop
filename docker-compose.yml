@@ -7,7 +7,7 @@
 
 services:
   ocproxyhop:
-    image: ghcr.io/armandho-dev/ocproxyhop-proxy:${OC_IMAGE_TAG:-latest}
+    image: ghcr.io/ridhoarmand/ocproxyhop-proxy:${OC_IMAGE_TAG:-latest}
     container_name: ocproxyhop
     restart: unless-stopped
     env_file:

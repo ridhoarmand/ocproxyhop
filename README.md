@@ -4,7 +4,9 @@ An egress proxy for the **OpenCode Free** provider in **9Router**. 9Router stays
 unmodified: this container uses its built-in **Proxy Pools** and **provider
 overrides** to route only OpenCode Free traffic through **WARP MASQUE**.
 
-Image: `ghcr.io/armandho-dev/ocproxyhop-proxy:latest`
+Image: `ghcr.io/ridhoarmand/ocproxyhop-proxy:latest` (`linux/amd64`,
+`linux/arm64`). Every `main` build is also tagged with its short commit SHA,
+for pinning and rollback.
 
 > This tool rotates egress IPs to work around OpenCode's free-tier quota. That
 > can violate OpenCode's Terms of Service and get your access restricted. Use it
@@ -54,15 +56,18 @@ Requirements:
 
 - 9Router runs in Docker with container name `9router` on port `20128`.
 - The 9Router dashboard password is no longer the default.
-- The Docker socket is available, or the published port `1080` is reachable
-  from 9Router.
+- 9Router can reach this container: either both share a Docker network
+  (autosetup finds 9Router through the Docker socket), or 9Router reaches the
+  published port `1080`. The port is bound to `127.0.0.1` by default; set
+  `PROXY_PUBLISH_ADDR=0.0.0.0` (and firewall it) only when 9Router runs on
+  another host.
 
 ```bash
 cp .env.example .env
 # set ROUTER_PASSWORD; uncomment anything else you change
 # On Linux, match the Docker socket group:
 # DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)
-docker login ghcr.io   # package is private; use a PAT with read:packages
+docker login ghcr.io   # only if the package is private: PAT with read:packages
 docker compose pull
 docker compose up -d
 docker compose logs -f
@@ -71,20 +76,18 @@ docker compose logs -f
 Once egress is healthy, open the 9Router dashboard and connect the
 **OpenCode Free** provider once. The pool and binding are created automatically.
 
-Portainer: add the `ghcr.io` registry with a `read:packages` PAT, then
-**Stacks -> Add stack**, paste `docker-compose.yml`, add `ROUTER_PASSWORD` (and
+Portainer: if the package is private, add the `ghcr.io` registry with a
+`read:packages` PAT first. Then **Stacks -> Add stack**, paste `docker-compose.yml`, add `ROUTER_PASSWORD` (and
 only the other variables you change) under **Environment variables**, and
 deploy. Portainer writes them to `stack.env`, which the compose file passes to
 the container. If 9Router is on a named external network, add that network to
 the service.
 
-The image is published for `linux/amd64` and `linux/arm64`.
-
 Local build:
 
 ```bash
 docker build -f proxy-image/Dockerfile \
-  -t ghcr.io/armandho-dev/ocproxyhop-proxy:local .
+  -t ghcr.io/ridhoarmand/ocproxyhop-proxy:local .
 OC_IMAGE_TAG=local docker compose up -d
 ```
 
