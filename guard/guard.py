@@ -48,6 +48,9 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from alert import Alerter  # noqa: E402
+
 # 9Router's impersonating client aborts a stalled upstream request here.
 # A probe the guard abandoned earlier can still be written to
 # request-details at this point, long after the guard moved on.
@@ -126,6 +129,15 @@ class Config:
     pool_name: str = "ocproxyhop"
     expected_proxy_url: str = ""  # http://user:pass@ocproxyhop:1080
     state_file: str = "/var/lib/ocproxyhop/guard/state.json"
+    # Optional Telegram alerts (TELEGRAM_BOT_TOKEN/CHAT_ID, see alert.py).
+    # "Blind" = the guard cannot log in to the dashboard or verify the pool.
+    alert_blind_after_s: int = 900
+    alert_egress_after_s: int = 300
+
+    @property
+    def control_base(self) -> str:
+        url = self.hop_url
+        return url[:-len("/hop")] if url.endswith("/hop") else url.rsplit("/", 1)[0]
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -170,6 +182,8 @@ class Config:
             router_password=os.environ.get("ROUTER_PASSWORD", ""),
             pool_name=os.environ.get("POOL_NAME", cls.pool_name),
             expected_proxy_url=os.environ.get("EXPECTED_PROXY_URL", ""),
+            alert_blind_after_s=_int("ALERT_BLIND_AFTER_S", cls.alert_blind_after_s),
+            alert_egress_after_s=_int("ALERT_EGRESS_AFTER_S", cls.alert_egress_after_s),
             state_file=(os.environ.get("GUARD_STATE_FILE")
                         or (os.path.join(os.environ["OC_PROXYHOP_STATE_DIR"],
                                          "guard", "state.json")
@@ -383,6 +397,9 @@ class HopState:
     last_limit_canon: str = ""
     probe_session_seq: int = 0
     last_user_error_model: str = ""
+    # Egress reported that WARP registration is rate limited and no spare
+    # identity is left: hops cannot succeed before this time.
+    hop_blocked_until: float = 0.0
 
     def prune_burnt(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
@@ -437,6 +454,7 @@ class HopState:
             "last_limit_canon": self.last_limit_canon,
             "probe_session_seq": self.probe_session_seq,
             "last_user_error_model": self.last_user_error_model,
+            "hop_blocked_until": self.hop_blocked_until,
         }
 
     @classmethod
@@ -476,6 +494,7 @@ class HopState:
             last_limit_canon=str(d.get("last_limit_canon", "")),
             probe_session_seq=int(d.get("probe_session_seq", 0)),
             last_user_error_model=str(d.get("last_user_error_model", "")),
+            hop_blocked_until=float(d.get("hop_blocked_until", 0.0)),
         )
         st.prune_burnt()
         return st
@@ -526,6 +545,9 @@ def decide_hop(classification: str, state: HopState, cfg: Config, now: float) ->
         return False, f"paused after spent streak ({int(state.pause_until - now)}s left)"
     if state.failed_hops >= cfg.max_failed_hops:
         return False, f"{state.failed_hops} consecutive failed hops (cap {cfg.max_failed_hops})"
+    if state.hop_blocked_until and now < state.hop_blocked_until:
+        return False, ("WARP registration rate limited, no spare identity "
+                       f"({int(state.hop_blocked_until - now)}s left)")
     hunting = bool(state.last_ok_hop_at) and (now - state.last_ok_hop_at) <= cfg.rewall_s
     cooldown = cfg.hunt_gap_s if hunting else cfg.cooldown_s
     since_hop = now - state.last_hop_at
@@ -538,10 +560,30 @@ def decide_hop(classification: str, state: HopState, cfg: Config, now: float) ->
 
 
 def record_hop_result(state: HopState, ok: bool, now: float, old_prefix: str = "",
-                      back_at: float | None = None) -> HopState:
+                      back_at: float | None = None,
+                      result: dict | None = None) -> HopState:
+    """Book a hop outcome.
+
+    A hop refused because WARP registration is rate limited (and no spare
+    identity was left) or because another hop holds the lock is not a
+    failed egress: it does not count toward the failed-hop cap. A rate
+    limit blocks further hops until the egress backoff ends instead of
+    burning attempts against it.
+    """
+    result = result or {}
+    kind = str(result.get("error_kind") or "")
     state.last_hop_at = now
     state.total_hops += 1
+    if not ok and kind in ("rate_limited", "busy"):
+        if kind == "rate_limited":
+            try:
+                wait = int(result.get("register_backoff_s") or 0)
+            except (TypeError, ValueError):
+                wait = 0
+            state.hop_blocked_until = now + max(60, wait)
+        return state
     if ok:
+        state.hop_blocked_until = 0.0
         state.failed_hops = 0
         state.last_ok_hop_at = now
         state.hop_since_limit = True
@@ -894,6 +936,46 @@ def request_hop(cfg: Config, payload: dict | None = None) -> tuple[bool, dict]:
     return (status == 200 and bool(data.get("ok"))), data
 
 
+def hop_result_details(result: dict) -> dict:
+    """Fields from a control /hop result worth keeping in hop_result logs."""
+    out = {}
+    for key in ("error", "error_kind", "attempts", "used_spare", "slot",
+                "switch_ms", "register_backoff_s"):
+        value = result.get(key)
+        if value not in (None, ""):
+            out[key] = str(value)[:300] if key == "error" else value
+    if "raw" in result and "error" not in out:
+        out["error"] = str(result.get("raw"))[:300]
+    return out
+
+
+def egress_status(cfg: Config) -> dict:
+    """Live egress view from the control endpoint ({} when unreachable)."""
+    headers = {}
+    if cfg.hop_token:
+        headers["Authorization"] = f"Bearer {cfg.hop_token}"
+    status, body, _hdrs = http_request("GET", f"{cfg.control_base}/status",
+                                       headers=headers, timeout=20)
+    if status != 200:
+        return {}
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def egress_healthy(cfg: Config) -> bool | None:
+    """Cheap health flag from /healthz (state file read, no probe)."""
+    status, _body, _hdrs = http_request("GET", f"{cfg.control_base}/healthz",
+                                        timeout=5)
+    if status == 200:
+        return True
+    if status == 503:
+        return False
+    return None
+
+
 # --------------------------------------------------------------------------
 # 9Router Proxy Pool watchdog
 #
@@ -977,13 +1059,38 @@ def evaluate_pool(pool: dict | None, settings: dict, cfg: Config) -> list[str]:
 
 
 class RouterAdmin:
-    """9Router dashboard API client (login cookie). Can be mocked in tests."""
+    """9Router dashboard API client (login cookie). Can be mocked in tests.
 
-    def __init__(self, cfg: Config):
+    Login failures back off (30 s, 60 s, 2 min, 5 min, or the server's
+    Retry-After when longer). 9Router locks a source IP after 5 failed
+    logins and extends the lock on every retry; polling every 10 s without
+    a backoff kept the guard locked out for hours.
+    """
+
+    LOGIN_BACKOFF_S = (30, 60, 120, 300)
+
+    def __init__(self, cfg: Config, clock=time.time):
         self.cfg = cfg
         self.cookie = ""
+        self.clock = clock
+        self.login_failures = 0
+        self.next_login_at = 0.0
+        self.failing_since = 0.0
+        self.last_login_status = 0
+        self.last_login_error = ""
+        # True when the last login() call was skipped by the backoff.
+        self.login_skipped = False
+
+    def login_wait_s(self) -> int:
+        left = self.next_login_at - self.clock()
+        return int(left) + 1 if left > 0 else 0
 
     def login(self) -> bool:
+        now = self.clock()
+        if now < self.next_login_at:
+            self.login_skipped = True
+            return False
+        self.login_skipped = False
         status, body, hdrs = http_request(
             "POST", f"{self.cfg.router_base}/api/auth/login",
             headers={"Content-Type": "application/json"},
@@ -995,7 +1102,38 @@ class RouterAdmin:
             data = json.loads(body) if body else {}
         except json.JSONDecodeError:
             data = {}
-        return status == 200 and data.get("success") is True and bool(self.cookie)
+        if not isinstance(data, dict):
+            data = {}
+        ok = status == 200 and data.get("success") is True and bool(self.cookie)
+        self.last_login_status = status
+        if ok:
+            self.login_failures = 0
+            self.next_login_at = 0.0
+            self.failing_since = 0.0
+            self.last_login_error = ""
+            return True
+        self.cookie = ""
+        self.login_failures += 1
+        if not self.failing_since:
+            self.failing_since = now
+        # Never keep the password or cookie; the server message only.
+        err = str(data.get("error") or data.get("message") or body or "")
+        self.last_login_error = (err if status else "network error")[:200]
+        retry = parse_retry_after(hdrs)
+        try:
+            retry = max(retry, int(data.get("retryAfter") or 0))
+        except (TypeError, ValueError):
+            pass
+        step = self.LOGIN_BACKOFF_S[min(self.login_failures,
+                                        len(self.LOGIN_BACKOFF_S)) - 1]
+        self.next_login_at = now + max(step, min(retry, 1800))
+        return False
+
+    def login_detail(self) -> dict:
+        return {"http_status": self.last_login_status,
+                "error": self.last_login_error or None,
+                "failures": self.login_failures,
+                "retry_in_s": self.login_wait_s()}
 
     def call(self, method: str, path: str, body: dict | None = None,
              timeout: int = 30) -> tuple[int, dict]:
@@ -1051,7 +1189,12 @@ def watchdog_cycle(cfg: Config, state: HopState, admin=None,
     hop_fn = hop_fn or (lambda: request_hop(cfg, {"reason": "proxy"}))
     try:
         if not admin.cookie and not admin.login():
-            raise RuntimeError("9Router dashboard login failed")
+            detail = getattr(admin, "login_detail", lambda: {})()
+            raise RuntimeError(
+                "9Router dashboard login failed"
+                + (f" (http={detail.get('http_status')} "
+                   f"error={detail.get('error')!s} "
+                   f"retry_in={detail.get('retry_in_s')}s)" if detail else ""))
         _s, pools_doc = admin.call("GET", "/api/proxy-pools")
         pool = None
         for p in pools_doc.get("proxyPools", []):
@@ -1196,7 +1339,11 @@ def logs_poll_cycle(cfg: Config, state: HopState, admin=None,
     admin = admin or RouterAdmin(cfg)
     try:
         if not admin.cookie and not admin.login():
-            log("warn", "logs_poll_login_failed")
+            # A skipped attempt (login backoff) was already logged when it
+            # failed; logging it every poll is what made 5k lines a day.
+            if not getattr(admin, "login_skipped", False):
+                log("warn", "logs_poll_login_failed",
+                    **getattr(admin, "login_detail", lambda: {})())
             return False
         status, data = admin.call(
             "GET", "/api/usage/request-details?provider=opencode"
@@ -1361,6 +1508,13 @@ def _reroll_for_user_wall(cfg: Config, state: HopState,
             note="the egress hunt is paused after repeated spent addresses; "
                  "probing the current egress")
         return None
+    if state.hop_blocked_until and now < state.hop_blocked_until:
+        log("warn", f"{prefix}_hop_skipped", reason="register_rate_limited",
+            blocked_left_s=int(state.hop_blocked_until - now),
+            user_model=user_model,
+            note="WARP registration is rate limited and no spare identity is "
+                 "left; probing the current egress")
+        return None
     if state.failed_hops >= cfg.max_failed_hops:
         log("warn", f"{prefix}_hop_skipped", reason="failed_hop_cap",
             failed_hops=state.failed_hops,
@@ -1377,14 +1531,14 @@ def _reroll_for_user_wall(cfg: Config, state: HopState,
         "reason": reason,
         "spent_streak": state.spent_streak})
     old_prefix = prefix64(str(result.get("old_ip", "")))
-    record_hop_result(state, ok, now, old_prefix)
+    record_hop_result(state, ok, now, old_prefix, result=result)
     if ok and result.get("new_ip"):
         state.current_canon = prefix64(str(result["new_ip"]))
     save_state(cfg.state_file, state)
     log("info" if ok else "error", "hop_result", ok=ok,
         provider=result.get("provider"), old_ip=result.get("old_ip"),
         new_ip=result.get("new_ip"), failed_hops=state.failed_hops,
-        hunt_hops=1, reason=reason)
+        hunt_hops=1, reason=reason, **hop_result_details(result))
     return ok, result
 
 
@@ -1646,6 +1800,8 @@ def probe_cycle(cfg: Config, state: HopState, last_working_model: str = "",
                 waits = [cfg.hunt_gap_s]
                 if state.pause_until and now < state.pause_until:
                     waits.append(int(state.pause_until - now))
+                if state.hop_blocked_until and now < state.hop_blocked_until:
+                    waits.append(int(state.hop_blocked_until - now))
                 if state.last_hop_at:
                     waits.append(int(cfg.cooldown_s - (now - state.last_hop_at)))
                 next_delay = max(1, min(w for w in waits if w > 0) if any(w > 0 for w in waits) else cfg.hunt_gap_s)
@@ -1661,7 +1817,7 @@ def probe_cycle(cfg: Config, state: HopState, last_working_model: str = "",
         hunt_hops += 1
         old_prefix = prefix64(str(result.get("old_ip", "")))
         record_hop_result(state, ok, now, old_prefix,
-                          back_at=back_at or None)
+                          back_at=back_at or None, result=result)
         # Backfill the egress canon for the first limit when the guard
         # started without a known egress: the hop result names the old IP.
         if (ok and old_prefix and state.last_limit_back_at
@@ -1673,7 +1829,7 @@ def probe_cycle(cfg: Config, state: HopState, last_working_model: str = "",
         log("info" if ok else "error", "hop_result", ok=ok,
             provider=result.get("provider"), old_ip=result.get("old_ip"),
             new_ip=result.get("new_ip"), failed_hops=state.failed_hops,
-            hunt_hops=hunt_hops)
+            hunt_hops=hunt_hops, **hop_result_details(result))
         if not ok:
             if state.failed_hops >= cfg.max_failed_hops:
                 log("error", "hop_gave_up",
@@ -1700,7 +1856,10 @@ def probe_cycle(cfg: Config, state: HopState, last_working_model: str = "",
                  "IP rotation cannot fix this - check the 9Router/executor version",
             body=snippet[:200])
     elif classification == "hang":
+        trace = (egress_status(cfg).get("egress") or {}) if real_clock else {}
         log("warn", "probe_hang", http_status=status,
+            trace_ok=trace.get("ok"), trace_ip=trace.get("ip") or None,
+            trace_error=trace.get("error") or None,
             note="the probe got no HTTP response from a reachable 9Router; "
                  "the egress tunnel is hung. The next allowed hop rerolls it. "
                  "If this repeats while the trace URL stays healthy, "
@@ -1765,6 +1924,56 @@ def read_startup_smoke(cfg: Config, state: HopState,
 
 
 # --------------------------------------------------------------------------
+# Alerts
+# --------------------------------------------------------------------------
+
+
+def update_alerts(alerter: Alerter, cfg: Config, state: HopState, admin,
+                  router_ok: bool, auth_streak: int,
+                  now: float | None = None,
+                  egress_ok: bool | None = None) -> None:
+    """Feed every alert condition once per loop. No-op without a sender."""
+    if not alerter.enabled:
+        return
+    now = time.time() if now is None else now
+    alerter.update(
+        "router_down", not router_ok,
+        f"9Router is not answering {cfg.router_base}/api/health; "
+        "OpenCode Free requests are failing.",
+        now, after_s=cfg.alert_blind_after_s)
+    login_failing = bool(admin is not None and getattr(admin, "failing_since", 0))
+    blind = router_ok and (login_failing or state.watchdog_degraded)
+    detail = ""
+    if login_failing:
+        d = admin.login_detail()
+        detail = (f" Last login: http={d.get('http_status')} "
+                  f"{d.get('error') or ''}".rstrip())
+    alerter.update(
+        "guard_blind", blind,
+        "guard cannot log in to the 9Router dashboard or verify the pool: "
+        "user 429s are not detected and a deactivated pool is not repaired."
+        + detail, now, after_s=cfg.alert_blind_after_s)
+    if egress_ok is None:
+        egress_ok = egress_healthy(cfg)
+    alerter.update(
+        "egress_down", egress_ok is False,
+        "WARP egress is degraded; OpenCode Free requests fail closed (502).",
+        now, after_s=cfg.alert_egress_after_s)
+    alerter.update(
+        "hop_gave_up", state.failed_hops >= cfg.max_failed_hops,
+        f"{state.failed_hops} hops failed in a row; the guard stopped hopping.",
+        now)
+    alerter.update(
+        "register_rate_limited",
+        bool(state.hop_blocked_until and now < state.hop_blocked_until),
+        "Cloudflare is rate-limiting WARP registration and no spare identity "
+        "is left; hops are paused until the backoff ends.", now)
+    alerter.update(
+        "probe_auth", auth_streak >= 2,
+        "probes are rejected with 401/403: check NINE_ROUTER_API_KEY.", now)
+
+
+# --------------------------------------------------------------------------
 # Main loop
 # --------------------------------------------------------------------------
 
@@ -1795,6 +2004,12 @@ def run(cfg: Config) -> int:
             note="autosetup's smoke already hit the free limit; rerolling "
                  "before the first probe (budget-exempt)")
     admin = RouterAdmin(cfg) if (cfg.watchdog_enabled or cfg.logs_poll_enabled) else None
+    alerter = Alerter.from_env(log=log)
+    if alerter.enabled:
+        log("info", "alerts_enabled", channel="telegram",
+            blind_after_s=cfg.alert_blind_after_s,
+            cooldown_s=alerter.cooldown_s)
+    auth_streak = 0
     if cfg.watchdog_enabled and not cfg.router_password:
         log("error", "watchdog_no_password",
             note="ROUTER_PASSWORD is empty; the pool watchdog cannot log in "
@@ -1809,6 +2024,10 @@ def run(cfg: Config) -> int:
         if healthy != last_health_ok:
             log("info" if healthy else "error", "router_health", ok=healthy)
             last_health_ok = healthy
+        try:
+            update_alerts(alerter, cfg, state, admin, healthy, auth_streak, now)
+        except Exception as e:  # alerts must never stop the guard
+            log("warn", "alert_error", error=str(e)[:200])
         if not healthy:
             time.sleep(cfg.health_interval_s)
             continue
@@ -1838,6 +2057,7 @@ def run(cfg: Config) -> int:
                                  trigger=probe_trigger,
                                  user_model=state.last_user_error_model)
             startup_trigger = ""
+            auth_streak = auth_streak + 1 if result["classification"] == "auth" else 0
             last_working_model = result["last_working_model"]
             state.last_probe_end_at = time.time()
             save_state(cfg.state_file, state)
