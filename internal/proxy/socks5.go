@@ -242,3 +242,9 @@ func parseHostPort(target string, defaultPort int) (string, int, error) {
 	}
 	return "", 0, fmt.Errorf("target %q has no port", target)
 }
+
+// SOCKS5Connect runs a SOCKS5 CONNECT handshake on conn (socks5h semantics:
+// hostnames are resolved by the proxy). The egress uses it to verify a slot.
+func SOCKS5Connect(conn net.Conn, host string, port int, user, password string) error {
+	return socks5ConnectUpstream(conn, host, port, user, password)
+}

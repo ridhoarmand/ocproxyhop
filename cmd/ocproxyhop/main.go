@@ -13,6 +13,7 @@ import (
 
 	"ocproxyhop/internal/config"
 	"ocproxyhop/internal/discovery"
+	"ocproxyhop/internal/egress"
 	"ocproxyhop/internal/proxy"
 	"ocproxyhop/internal/router"
 	"ocproxyhop/internal/supervisor"
@@ -48,6 +49,8 @@ func main() {
 			log.Printf("[front] fatal: %v", err)
 			os.Exit(1)
 		}
+	case "egress":
+		os.Exit(egress.Run(context.Background()))
 	case "autosetup":
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
@@ -72,7 +75,7 @@ func main() {
 	case "version":
 		fmt.Println("ocproxyhop-go 1")
 	default:
-		fmt.Fprintf(os.Stderr, "usage: %s [supervisor|front|autosetup|discover|healthcheck|version]\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "usage: %s [supervisor|front|egress|autosetup|discover|healthcheck|version]\n", os.Args[0])
 		os.Exit(2)
 	}
 }

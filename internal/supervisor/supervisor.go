@@ -111,7 +111,7 @@ func (s *supervisor) init() error {
 		"CONTROL_HOST", s.cfg.ControlHost,
 		"CONTROL_PORT", strconv.Itoa(s.cfg.ControlPort),
 	)
-	s.egress = newManaged("egress", []string{s.cfg.EgressScript}, egressEnv, true)
+	s.egress = newManaged("egress", []string{exe, "egress"}, egressEnv, true)
 
 	frontEnv := setEnv(s.baseEnv(),
 		"FRONT_PROXY_HOST", s.cfg.FrontHost,

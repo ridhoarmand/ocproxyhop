@@ -1,4 +1,4 @@
-# ocproxyhop image: Go supervisor and front proxy, Python WARP egress and guard.
+# ocproxyhop image: Go supervisor, front proxy and WARP egress; Python guard.
 # Egress is WARP MASQUE only. There is no direct fallback.
 ARG ALPINE_IMAGE=docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
@@ -62,15 +62,11 @@ RUN adduser -D -u 10001 -s /sbin/nologin ocproxyhop \
     && mkdir -p /opt/ocproxyhop /var/lib/ocproxyhop/warp /var/lib/ocproxyhop/guard \
     && chown -R ocproxyhop:ocproxyhop /var/lib/ocproxyhop /opt/ocproxyhop
 
-COPY --chown=ocproxyhop:ocproxyhop warp-proxy/control.py warp-proxy/egress.py \
-     warp-proxy/masque_shim.py guard/guard.py guard/alert.py /opt/ocproxyhop/
-COPY warp-proxy/entrypoint.sh /usr/local/bin/
+COPY --chown=ocproxyhop:ocproxyhop guard/guard.py guard/alert.py /opt/ocproxyhop/
 COPY --from=gobuild /out/ocproxyhop /usr/local/bin/ocproxyhop
 RUN chmod 644 /opt/ocproxyhop/*.py \
-    && chmod 755 /usr/local/bin/entrypoint.sh /usr/local/bin/ocproxyhop \
-    && python3 -m py_compile /opt/ocproxyhop/control.py \
-        /opt/ocproxyhop/egress.py /opt/ocproxyhop/masque_shim.py \
-        /opt/ocproxyhop/guard.py /opt/ocproxyhop/alert.py
+    && chmod 755 /usr/local/bin/ocproxyhop \
+    && python3 -m py_compile /opt/ocproxyhop/guard.py /opt/ocproxyhop/alert.py
 
 USER ocproxyhop
 WORKDIR /opt/ocproxyhop
