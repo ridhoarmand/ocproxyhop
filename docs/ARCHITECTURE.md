@@ -10,7 +10,7 @@ is no direct fallback.
 container ocproxyhop
   Go supervisor
     Go front proxy        :1080   SOCKS5 + HTTP CONNECT, auth
-    Python egress         control :18080 (loopback)
+    Go egress             control :18080 (loopback)
       usque slot a        SOCKS5 127.0.0.1:40000 -> WARP
       usque slot b        SOCKS5 127.0.0.1:40001 -> WARP (next hop / draining)
       spare keeper        pre-registers WARP identities
@@ -24,8 +24,10 @@ container ocproxyhop
 ## Startup
 
 1. The supervisor creates `proxy-pass` and `hop-token` if they do not exist.
-2. The egress child writes `upstreams.json`, sets initial health to `degraded`,
-   then starts `control.py`.
+2. The egress child (`ocproxyhop egress`) moves a pre-slot identity into slot a,
+   writes `upstreams.json`, sets initial health to `degraded`, and serves the
+   control API. With `MASQUE_UPSTREAM_PROXY` it also runs the CONNECT-rewrite
+   shim in-process.
 3. The front child listens on `:1080`, but connections fail while the tunnel is
    not healthy.
 4. The reconciler checks the usque process and a `warp=on` trace. A missing

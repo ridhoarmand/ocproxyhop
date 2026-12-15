@@ -42,13 +42,12 @@ jobs:
         run: python3 -m unittest discover -s tests
       - name: Syntax checks
         run: |
-          python3 -m py_compile warp-proxy/egress.py warp-proxy/control.py \
-            warp-proxy/masque_shim.py guard/guard.py guard/alert.py
-          sh -n warp-proxy/entrypoint.sh scripts/diagnose-egress.sh
+          python3 -m py_compile guard/guard.py guard/alert.py
+          sh -n scripts/diagnose-egress.sh
 
   smoke:
     # Build the amd64 image locally and check that the pinned usque still
-    # accepts the flags egress.py uses. Catches a breaking usque release
+    # accepts the flags the egress uses. Catches a breaking usque release
     # (for example a bot bump to a new major) before anything is published.
     needs: test
     runs-on: ubuntu-latest

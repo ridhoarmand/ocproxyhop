@@ -66,10 +66,9 @@ type Config struct {
 
 	HopToken string
 
-	HomeDir      string
-	PythonBin    string
-	GuardScript  string
-	EgressScript string
+	HomeDir     string
+	PythonBin   string
+	GuardScript string
 
 	HeartbeatFile string
 	LogLevel      string
@@ -135,10 +134,9 @@ func Load() Config {
 
 		HopToken: os.Getenv("HOP_TOKEN"),
 
-		HomeDir:      env("OC_PROXYHOP_HOME", "/opt/ocproxyhop"),
-		PythonBin:    env("PYTHON_BIN", "python3"),
-		GuardScript:  env("GUARD_SCRIPT", filepath.Join(env("OC_PROXYHOP_HOME", "/opt/ocproxyhop"), "guard.py")),
-		EgressScript: env("EGRESS_SCRIPT", "/usr/local/bin/entrypoint.sh"),
+		HomeDir:     env("OC_PROXYHOP_HOME", "/opt/ocproxyhop"),
+		PythonBin:   env("PYTHON_BIN", "python3"),
+		GuardScript: env("GUARD_SCRIPT", filepath.Join(env("OC_PROXYHOP_HOME", "/opt/ocproxyhop"), "guard.py")),
 
 		HeartbeatFile: env("HEARTBEAT_FILE", filepath.Join(stateDir, "supervisor-heartbeat")),
 		LogLevel:      env("LOG_LEVEL", "info"),
