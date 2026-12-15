@@ -112,7 +112,7 @@ func TestDockerAccessHintIncludesSocketAndGID(t *testing.T) {
 		t.Fatal(err)
 	}
 	hint := dockerAccessHint("unix://" + path)
-	for _, want := range []string{path, "DOCKER_GID", "container uid="} {
+	for _, want := range []string{path, "group_add", "container uid="} {
 		if !strings.Contains(hint, want) {
 			t.Fatalf("hint %q missing %q", hint, want)
 		}

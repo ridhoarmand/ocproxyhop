@@ -1,13 +1,11 @@
 #!/bin/sh
 # Diagnose the WARP MASQUE egress.
-#   ./scripts/diagnose-egress.sh          # host (published port 1080)
-#   ./scripts/diagnose-egress.sh docker   # from inside the container
+#   ./scripts/diagnose-egress.sh          # from inside the container (default)
+#   ./scripts/diagnose-egress.sh host     # via a published port 1080
 set -eu
 
 cd "$(dirname "$0")/.."
-[ -f .env ] && . ./.env
-
-MODE="${1:-host}"
+MODE="${1:-docker}"
 CONTAINER="${OC_PROXYHOP_CONTAINER:-ocproxyhop}"
 TRACE_URL="${TRACE_URL:-https://cloudflare.com/cdn-cgi/trace}"
 TARGET_URL="${TARGET_URL:-https://opencode.ai/}"

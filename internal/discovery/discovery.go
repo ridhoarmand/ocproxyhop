@@ -240,7 +240,7 @@ func finishInfo(info *Info, cfg config.Config) *Info {
 
 // dockerAccessHint explains why the Docker socket may be unusable. The
 // container runs as an unprivileged user, so the socket's group must be added
-// with group_add (DOCKER_GID). Printing both GIDs turns an opaque "permission
+// with group_add. Printing both GIDs turns an opaque "permission
 // denied" into an actionable configuration error.
 func dockerAccessHint(host string) string {
 	if !strings.HasPrefix(host, "unix://") {
@@ -262,9 +262,9 @@ func dockerAccessHint(host string) string {
 	}
 	hint += fmt.Sprintf("; container uid=%d gid=%d groups=%v", os.Getuid(), os.Getgid(), groups)
 	if ownerOK {
-		hint += fmt.Sprintf("; set DOCKER_GID=%d in .env and recreate the container if access is denied", gid)
+		hint += fmt.Sprintf("; put \"%d\" under group_add in the compose file and recreate the container if access is denied", gid)
 	} else {
-		hint += "; set DOCKER_GID to the socket's group if access is denied"
+		hint += "; put the socket's group under group_add if access is denied"
 	}
 	return hint
 }
