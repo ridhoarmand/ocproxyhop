@@ -162,12 +162,10 @@ func TestTickRestartsGuardWhenAPIKeyChanges(t *testing.T) {
 		ProxyPass:        "pass",
 		ProxyAlias:       "ocproxyhop",
 		ProxyPort:        1080,
-		PythonBin:        os.Args[0],
-		GuardScript:      "-test.run=^TestSupervisorHelperProcess$",
 		RouterBase:       "http://9router:20128",
 		ControlPort:      1,
 		ShutdownGrace:    2 * time.Second,
-	}}
+	}, guardCmd: []string{os.Args[0], "-test.run=^TestSupervisorHelperProcess$"}}
 	s.setupDone = true
 	s.smokeVerdict = "ok"
 	s.guardStarted = true

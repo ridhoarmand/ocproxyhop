@@ -121,7 +121,6 @@ Inggris).
 
 ```bash
 go vet ./... && go test ./...
-python3 -m unittest discover -s tests
 ```
 
 ## Lisensi

@@ -564,6 +564,23 @@ type EnsureResult struct {
 	RepairFailures int    `json:"repair_failures,omitempty"`
 }
 
+// HopLockWait is how long a hop waits for a running check or repair.
+var HopLockWait = 60 * time.Second
+
+// lockWait takes the hop lock, waiting up to d (real time).
+func (e *Egress) lockWait(d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for {
+		if e.mu.TryLock() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 // ErrBusy means another hop or repair holds the lock.
 var ErrBusy = errors.New("another repair/hop is running")
 
@@ -703,7 +720,9 @@ type HopRequest struct {
 // is published; a failed one is stopped and the serving slot is untouched.
 func (e *Egress) Hop(req HopRequest, maxTries int, drain time.Duration) HopResult {
 	res := HopResult{Provider: "masque", ActiveProvider: "masque"}
-	if !e.mu.TryLock() {
+	// A routine health check holds the lock for about a second; a user
+	// wall must not be dropped because it landed in that window.
+	if !e.lockWait(HopLockWait) {
 		res.Error, res.ErrorKind = ErrBusy.Error(), "busy"
 		return res
 	}

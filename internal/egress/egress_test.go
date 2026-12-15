@@ -496,3 +496,22 @@ func TestShimRewrite(t *testing.T) {
 		t.Fatal("parse upstream")
 	}
 }
+
+func TestHopWaitsForARunningCheck(t *testing.T) {
+	e, f := newTestEgress(t)
+	f.register = registerAs(t, "2606:4700:110:8173::1")
+	f.starts = []Trace{newEgressTrace}
+	e.mu.Lock()
+	go func() { time.Sleep(300 * time.Millisecond); e.mu.Unlock() }()
+	if res := e.Hop(HopRequest{}, 4, time.Minute); !res.OK {
+		t.Fatalf("hop must wait for the lock: %+v", res)
+	}
+	old := HopLockWait
+	HopLockWait = 200 * time.Millisecond
+	defer func() { HopLockWait = old }()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if res := e.Hop(HopRequest{}, 4, time.Minute); res.ErrorKind != "busy" {
+		t.Fatalf("a long-held lock must still report busy: %+v", res)
+	}
+}

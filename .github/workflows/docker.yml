@@ -26,9 +26,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -38,12 +35,8 @@ jobs:
           test -z "$(gofmt -l cmd internal)"
           go vet ./...
           go test ./...
-      - name: Unit tests
-        run: python3 -m unittest discover -s tests
       - name: Syntax checks
-        run: |
-          python3 -m py_compile guard/guard.py guard/alert.py
-          sh -n scripts/diagnose-egress.sh
+        run: sh -n scripts/diagnose-egress.sh
 
   smoke:
     # Build the amd64 image locally and check that the pinned usque still
