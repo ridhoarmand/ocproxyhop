@@ -19,9 +19,9 @@ FROM ${ALPINE_IMAGE}
 ARG TARGETARCH
 # Pinned usque release. .github/workflows/usque-bump.yml opens a PR that
 # updates these three lines from the release's checksums.txt.
-ARG USQUE_VERSION=v4.3.0
-ARG USQUE_SHA256_AMD64=e6e106a5dbf65d21c6eb0d041567b51da697ab0f80b53bad1da282692e633a01
-ARG USQUE_SHA256_ARM64=9ab843a33c8ba35b298121a7aa0677a4b46fd03c6b3c442c890719a407743a8c
+ARG USQUE_VERSION=v5.0.0
+ARG USQUE_SHA256_AMD64=5a59df1db181e4bb3b8f362534c033d5a547477656c231b6bea906b01ce7be72
+ARG USQUE_SHA256_ARM64=8139041c0eaf372c2dd5408c3be0bfee56b736d50aba4d03ef1856b135783531
 
 ENV OC_PROXYHOP_HOME=/opt/ocproxyhop \
     OC_STATE_DIR=/var/lib/ocproxyhop \
