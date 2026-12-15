@@ -119,7 +119,6 @@ How it works inside: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ```bash
 go vet ./... && go test ./...
-python3 -m unittest discover -s tests
 ```
 
 ## License

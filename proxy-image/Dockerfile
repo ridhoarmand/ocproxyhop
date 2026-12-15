@@ -1,8 +1,9 @@
-# ocproxyhop image: Go supervisor, front proxy and WARP egress; Python guard.
+# ocproxyhop image: one Go binary (supervisor, front proxy, WARP egress, guard)
+# plus the pinned usque WARP client.
 # Egress is WARP MASQUE only. There is no direct fallback.
 ARG ALPINE_IMAGE=docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
-# Static Go build; the runtime image stays Alpine + Python.
+# Static Go build; the runtime image is Alpine with usque, curl and tini.
 FROM --platform=$BUILDPLATFORM golang:1.23-alpine AS gobuild
 WORKDIR /src
 COPY go.mod ./
@@ -22,8 +23,7 @@ ARG USQUE_VERSION=v4.3.0
 ARG USQUE_SHA256_AMD64=e6e106a5dbf65d21c6eb0d041567b51da697ab0f80b53bad1da282692e633a01
 ARG USQUE_SHA256_ARM64=9ab843a33c8ba35b298121a7aa0677a4b46fd03c6b3c442c890719a407743a8c
 
-ENV PYTHONUNBUFFERED=1 \
-    OC_PROXYHOP_HOME=/opt/ocproxyhop \
+ENV OC_PROXYHOP_HOME=/opt/ocproxyhop \
     OC_STATE_DIR=/var/lib/ocproxyhop \
     ROUTER_BASE=http://9router:20128 \
     PROXY_ALIAS=ocproxyhop \
@@ -39,8 +39,7 @@ ENV PYTHONUNBUFFERED=1 \
     WARP_STATE_DIR=/var/lib/ocproxyhop/warp \
     GUARD_STATE_FILE=/var/lib/ocproxyhop/guard/state.json
 
-RUN apk add --no-cache python3 curl ca-certificates tini \
-    && python3 --version
+RUN apk add --no-cache curl ca-certificates tini unzip
 
 # The archive is verified against the pinned SHA-256 before extraction.
 RUN set -eu; \
@@ -53,7 +52,7 @@ RUN set -eu; \
     curl -fsSL -o /tmp/usque.zip \
       "https://github.com/Diniboy1123/usque/releases/download/${USQUE_VERSION}/usque_${USQUE_VERSION#v}_linux_${arch}.zip"; \
     echo "${sha}  /tmp/usque.zip" | sha256sum -c -; \
-    python3 -c "import zipfile; z=zipfile.ZipFile('/tmp/usque.zip'); z.extract('usque', '/tmp/usque-extract')"; \
+    mkdir -p /tmp/usque-extract && unzip -q -o /tmp/usque.zip usque -d /tmp/usque-extract; \
     install -m 0755 /tmp/usque-extract/usque /usr/local/bin/usque; \
     rm -rf /tmp/usque.zip /tmp/usque-extract; \
     usque version
@@ -62,11 +61,8 @@ RUN adduser -D -u 10001 -s /sbin/nologin ocproxyhop \
     && mkdir -p /opt/ocproxyhop /var/lib/ocproxyhop/warp /var/lib/ocproxyhop/guard \
     && chown -R ocproxyhop:ocproxyhop /var/lib/ocproxyhop /opt/ocproxyhop
 
-COPY --chown=ocproxyhop:ocproxyhop guard/guard.py guard/alert.py /opt/ocproxyhop/
 COPY --from=gobuild /out/ocproxyhop /usr/local/bin/ocproxyhop
-RUN chmod 644 /opt/ocproxyhop/*.py \
-    && chmod 755 /usr/local/bin/ocproxyhop \
-    && python3 -m py_compile /opt/ocproxyhop/guard.py /opt/ocproxyhop/alert.py
+RUN chmod 755 /usr/local/bin/ocproxyhop && apk del --no-cache unzip
 
 USER ocproxyhop
 WORKDIR /opt/ocproxyhop

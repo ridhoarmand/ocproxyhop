@@ -90,18 +90,9 @@ if [ "$MODE" = "docker" ]; then
 
   echo ""
   echo "== outbound UDP test (DNS from the container) =="
-  UDP_OUT=$(docker exec "$CONTAINER" python3 -c "
-import socket, struct
-packet = struct.pack('>HHHHHH', 0x1234, 0x0100, 1, 0, 0, 0)
-for part in b'cloudflare.com'.split(b'.'):
-    packet += bytes([len(part)]) + part
-packet += b'\x00' + struct.pack('>HH', 1, 1)
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(4)
-try:
-    s.sendto(packet, ('1.1.1.1', 53)); s.recvfrom(512); print('UDP-DNS-OK')
-except Exception as e:
-    print('UDP-DNS-FAILED', e)
-" 2>/dev/null || echo "UDP-DNS-FAILED (exec failed)")
+  UDP_OUT=$(docker exec "$CONTAINER" sh -c \
+    'timeout 6 nslookup cloudflare.com 1.1.1.1 >/dev/null 2>&1 && echo UDP-DNS-OK || echo UDP-DNS-FAILED' \
+    2>/dev/null || echo "UDP-DNS-FAILED (exec failed)")
   echo "$UDP_OUT"
   echo ""
 

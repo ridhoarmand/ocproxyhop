@@ -1,5 +1,5 @@
-// Package supervisor runs the Go front proxy, the Python WARP MASQUE egress,
-// the Go autosetup loop, and the Python guard.
+// Package supervisor runs the front proxy, the WARP MASQUE egress, the
+// autosetup loop, and the guard, all from the same binary.
 package supervisor
 
 import (
@@ -75,6 +75,9 @@ type setupResult struct {
 
 type supervisor struct {
 	cfg config.Config
+	exe string
+	// guardCmd runs the guard; tests replace it with a helper process.
+	guardCmd []string
 
 	egress *managed
 	front  *managed
@@ -99,6 +102,10 @@ func (s *supervisor) init() error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
+	}
+	s.exe = exe
+	if s.guardCmd == nil {
+		s.guardCmd = []string{exe, "guard"}
 	}
 	s.setupCh = make(chan setupResult, 1)
 	s.syncCh = make(chan router.SyncResult, 1)
@@ -127,7 +134,7 @@ func (s *supervisor) init() error {
 		s.front.maxFailures = s.cfg.RestartMaxFailures
 	}
 
-	s.guard = newManaged("guard", []string{s.cfg.PythonBin, s.cfg.GuardScript}, s.guardEnv("", "", s.readAPIKey()), false)
+	s.guard = newManaged("guard", s.guardCmd, s.guardEnv("", "", s.readAPIKey()), false)
 	return nil
 }
 
@@ -300,7 +307,7 @@ func (s *supervisor) startGuard() {
 	}
 	// Read the key once so the child env and the change detector agree.
 	key := s.readAPIKey()
-	s.guard = newManaged("guard", []string{s.cfg.PythonBin, s.cfg.GuardScript}, s.guardEnv(routerBase, proxyURL, key), false)
+	s.guard = newManaged("guard", s.guardCmd, s.guardEnv(routerBase, proxyURL, key), false)
 	s.guard.start()
 	s.guardStarted = true
 	s.guardURL = proxyURL

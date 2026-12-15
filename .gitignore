@@ -11,7 +11,7 @@ data/
 *.sqlite
 *.db
 
-# Python
+# Python (openhop reference only)
 __pycache__/
 *.pyc
 .pytest_cache/

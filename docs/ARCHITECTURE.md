@@ -16,7 +16,7 @@ container ocproxyhop
       spare keeper        pre-registers WARP identities
     Go autosetup          9Router dashboard API
     Go sync               models + headers in 9Router
-    Python guard          probe, hop, watchdog, optional Telegram alerts
+    Go guard              probe, hop, watchdog, optional Telegram alerts
 ```
 
 9Router is not modified. Integration uses Proxy Pools and provider overrides.
