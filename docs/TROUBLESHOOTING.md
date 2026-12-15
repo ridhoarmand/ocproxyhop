@@ -36,18 +36,19 @@ Log lines and what to do about them. Start with `docker logs ocproxyhop` and
   is reachable from 9Router.
 - **Pool test fails / 9Router cannot reach the proxy.** Check the
   `[autosetup] discovery` lines. If the Docker socket is denied, the log prints
-  the socket GID and the container GID; set `DOCKER_GID` to the socket's group
+  the socket GID and the container GID; set the number under `group_add` to the socket's group
   and recreate the container. On Linux:
-  `DOCKER_GID=$(stat -c '%g' /var/run/docker.sock)`. If discovery is disabled,
+  `stat -c '%g' /var/run/docker.sock`. If discovery is disabled,
   set `PROXY_HOST` to an address 9Router can reach (the host LAN IP, or
-  `host.docker.internal` on Docker Desktop) and keep port `1080` published.
+  `host.docker.internal` on Docker Desktop) and publish port `1080` (`ports: ["1080:1080"]`), or put both containers
+  on one Docker network (see CONFIGURATION.md).
   Autosetup tests the URL already stored in the pool first, so a transient
   discovery failure does not replace a working pool with a guess.
 - **Startup takes minutes; autosetup tries many `172.x.0.1` addresses.** The
   container cannot read the Docker socket
   (`discovery: ... permission denied`), so autosetup guesses addresses. Set
-  `DOCKER_GID` to the socket's group (`stat -c '%g' /var/run/docker.sock`) and
-  recreate. Until autosetup finishes, the guard is not running, so a user 429
+  the number under `group_add` to the socket's group
+  (`stat -c '%g' /var/run/docker.sock`) and recreate. Until autosetup finishes, the guard is not running, so a user 429
   in that window is not handled.
 - **A hop happens only after you retry a request in 9Router.** Fixed: a hunt
   that is waiting for a short cooldown waits inside the cycle, and its

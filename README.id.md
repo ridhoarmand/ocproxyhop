@@ -2,137 +2,131 @@
 
 [English](README.md)
 
-ocproxyhop menjaga **OpenCode Free** di **9Router** tetap bisa dipakai. Saat
-OpenCode menjawab "free usage limit", trafik OpenCode Free dipindahkan ke
-alamat Cloudflare WARP yang baru, biasanya dalam hitungan detik. Provider
-9Router lainnya tidak ikut diubah.
+**Membuat OpenCode Free di 9Router tetap jalan saat kena limit gratis.**
 
-> Mengganti-ganti alamat untuk mengakali kuota gratis bisa melanggar Ketentuan
-> Layanan OpenCode dan membuat aksesmu dibatasi. Pakai dengan risiko sendiri,
-> dan jangan untuk pekerjaan yang harus selalu tersedia.
+Paket gratis OpenCode punya batas pemakaian per alamat internet. Kalau
+batasnya habis, ocproxyhop memberi OpenCode alamat baru (lewat Cloudflare
+WARP) dalam hitungan detik, jadi kamu bisa lanjut. Provider AI lain di
+9Router tidak ikut diubah.
 
-## Cara kerja
+> Mengganti alamat untuk mengakali limit gratis bisa melanggar Ketentuan
+> Layanan OpenCode. Gunakan dengan risiko sendiri.
 
-```
-OpenCode / aplikasimu
-  -> 9Router                        hanya provider OpenCode Free
-  -> ocproxyhop (container ini)     lewat proxy pool "ocproxyhop"
-  -> Cloudflare WARP                 alamat baru setiap kali hop
-  -> opencode.ai
-```
+## Yang dibutuhkan
 
-- **Menyiapkan diri sendiri.** Mencari 9Router, membuat proxy pool
-  `ocproxyhop`, lalu memasangnya ke OpenCode Free. Tidak ada yang diubah di
-  dalam 9Router.
-- **Memantau limit.** Membaca log request 9Router untuk melihat `429` dari
-  user, dan sesekali mengecek sendiri.
-- **Pindah alamat dengan mulus.** Alamat baru dinyalakan dan dites *sebelum*
-  trafik dipindahkan. Request yang sedang berjalan dibiarkan selesai di alamat
-  lama. Identitas WARP cadangan disiapkan supaya hop tidak perlu menunggu
-  pendaftaran.
-- **Gagal dengan aman.** Kalau WARP mati, request OpenCode Free gagal (502).
-  Request tidak pernah keluar lewat IP asli servermu.
-- **Memberi kabar (opsional).** Alert Telegram kalau ada yang rusak terlalu
-  lama, dan pesan lagi saat sudah pulih.
+- Server dengan **Docker**.
+- **9Router** yang jalan di Docker, dengan nama container `9router`.
 
-## Instalasi
+## Cara pasang (3 langkah)
 
-Butuh 9Router yang jalan di Docker (container `9router`, port `20128`) dan
-password dashboard-nya sudah diganti dari bawaan.
-
-**Docker Compose**
+**1. Cari nomor grup Docker.** Di server, jalankan:
 
 ```bash
-git clone https://github.com/ridhoarmand/ocproxyhop && cd ocproxyhop
-cp .env.example .env
-# edit .env: isi ROUTER_PASSWORD
-# dan DOCKER_GID dengan hasil: stat -c '%g' /var/run/docker.sock
+stat -c '%g' /var/run/docker.sock
+```
+
+Hasilnya sebuah angka, misalnya `988`.
+
+**2. Salin ini ke file bernama `docker-compose.yml`**, lalu isi dua nilai
+yang bertanda ⬅:
+
+```yaml
+services:
+  ocproxyhop:
+    image: ghcr.io/ridhoarmand/ocproxyhop-proxy:latest
+    container_name: ocproxyhop
+    restart: unless-stopped
+    environment:
+      ROUTER_PASSWORD: "change-me"     # ⬅ password dashboard 9Router kamu
+    group_add:
+      - "999"                          # ⬅ angka dari langkah 1
+    volumes:
+      - ocproxyhop-state:/var/lib/ocproxyhop
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    mem_limit: 512m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+volumes:
+  ocproxyhop-state:
+```
+
+**3. Jalankan:**
+
+```bash
 docker compose up -d
-docker compose logs -f
 ```
 
-**Portainer**
+Pakai **Portainer**? Buka **Stacks → Add stack**, tempel teks yang sama, isi
+dua nilai tadi, lalu klik **Deploy**.
 
-1. **Stacks -> Add stack**, tempel isi `docker-compose.yml`.
-2. Di **Environment variables** tambahkan `ROUTER_PASSWORD` dan `DOCKER_GID`.
-   Variabel lain cukup ditambahkan kalau memang mau diubah.
-3. Deploy. Kalau 9Router ada di network eksternal tertentu, tambahkan network
-   itu ke service.
+Terakhir, buka dashboard 9Router dan sambungkan provider **OpenCode Free**
+sekali. Selesai: sisanya diatur ocproxyhop sendiri.
 
-Lalu buka dashboard 9Router dan sambungkan provider **OpenCode Free** sekali.
-Selesai kalau di log sudah muncul `autosetup ready` dan `guard_start`.
-
-Image: `ghcr.io/ridhoarmand/ocproxyhop-proxy:latest` untuk `linux/amd64` dan
-`linux/arm64`. Setiap build juga diberi tag SHA commit untuk rollback.
-
-## Pengaturan
-
-Semua punya nilai bawaan yang masuk akal; daftar lengkapnya ada di
-[`.env.example`](.env.example). Yang biasanya diubah:
-
-| Variabel | Bawaan | Fungsi |
-|---|---|---|
-| `ROUTER_PASSWORD` | — | Password dashboard 9Router (wajib) |
-| `DOCKER_GID` | `999` | Grup `/var/run/docker.sock`; salah isi = start lambat |
-| `HOP_DRAIN_S` | `60` | Berapa lama respons yang sedang jalan boleh selesai di alamat lama |
-| `MASQUE_HTTP2` | kosong | `1` kalau jaringanmu memblokir UDP |
-| `PROBE_INTERVAL_S` / `PROBE_DAILY_BUDGET` | `600` / `40` | Cek mandiri: seberapa sering, berapa kali sehari |
-| `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` / `TELEGRAM_THREAD_ID` | kosong | Alert; mati kalau token kosong. Thread = topic forum |
-| `OC_IMAGE_TAG` | `latest` | Kunci atau rollback versi image |
-
-## Perintah sehari-hari
+## Sudah jalan atau belum?
 
 ```bash
-# status: alamat, slot aktif, cadangan, jeda pendaftaran
-docker exec ocproxyhop sh -c 'curl -s -H "Authorization: Bearer $(cat /var/lib/ocproxyhop/hop-token)" http://127.0.0.1:18080/status'
-
-# minta alamat baru sekarang
-docker exec ocproxyhop sh -c 'curl -s -X POST -H "Authorization: Bearer $(cat /var/lib/ocproxyhop/hop-token)" http://127.0.0.1:18080/hop'
-
-# diagnosa lengkap
-./scripts/diagnose-egress.sh docker
-
-# update
-docker compose pull && docker compose up -d
+docker logs ocproxyhop
 ```
+
+Tanda bagus: `autosetup ready`, `guard_start`, lalu nanti
+`hop_result ... "ok": true` saat ia pindah ke alamat baru.
+
+## Notifikasi Telegram (opsional)
+
+Tambahkan ini di bawah `environment:` supaya dapat pesan saat ada yang rusak
+terlalu lama, dan pesan lagi saat sudah pulih:
+
+```yaml
+      TELEGRAM_BOT_TOKEN: "123456:ABC..."   # dari @BotFather
+      TELEGRAM_CHAT_ID: "-1001234567890"
+      TELEGRAM_THREAD_ID: "42"              # hanya untuk grup yang pakai topic
+```
+
+Semua pilihan lain: [docs/CONFIGURATION.id.md](docs/CONFIGURATION.id.md).
 
 ## Masalah umum
 
-| Yang terlihat | Yang perlu dilakukan |
+| Masalah | Solusi |
 |---|---|
-| Start butuh beberapa menit, banyak percobaan `172.x.0.1` | Isi `DOCKER_GID` (lihat Instalasi) |
-| 502 dari OpenCode Free | WARP belum siap atau `ROUTER_PASSWORD` salah; cek log |
-| `warp=off` atau tunnel tidak naik | Isi `MASQUE_HTTP2=1` |
-| Masih 429 tepat setelah hop | Coba lagi; kalau chat yang sama tetap kena limit, buka chat baru atau ganti model gratis |
-| `error_kind=rate_limited` | Cloudflare membatasi pendaftaran WARP; otomatis jeda dan pakai cadangan, tidak perlu apa-apa |
+| Start butuh beberapa menit; log menyebut `permission denied` pada `docker.sock` | Angka di `group_add` salah. Ulangi langkah 1 |
+| OpenCode Free membalas error 502 | Tunggu semenit setelah start. Kalau tetap, cek `ROUTER_PASSWORD` |
+| Masih "free usage limit" tepat setelah pindah alamat | Kirim ulang pesannya. Kalau chat itu tetap macet, buka chat baru atau pilih model gratis lain |
+| Log menyebut `warp=off` | Tambahkan `MASQUE_HTTP2: "1"` di bawah `environment:` |
 
-Lebih lengkap di [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) (bahasa
-Inggris). Cara kerja di dalamnya: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Bantuan lain: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) (bahasa
+Inggris).
 
-## Batasan
+## Update
 
-- Alamat baru tidak membantu kalau semua alamat yang didapat sudah habis
-  kuotanya, atau kalau OpenCode mengikat limit ke chat. Kuota biasanya reset
-  sekitar 01:05 UTC (08:05 WIB).
-- Yang diganti hanya alamat. ocproxyhop tidak bisa menekan "continue" di
-  OpenCode; ulangi request setelah hop.
-- Container memasang socket Docker (read-only) untuk menemukan 9Router. Isi
-  `DOCKER_DISCOVERY=false` dan hapus mount-nya kalau tidak mau.
+```bash
+docker compose pull && docker compose up -d
+```
 
-## Pengembangan
+Di Portainer: buka stack-nya, klik **Update the stack**, dan nyalakan
+**Re-pull image**.
+
+## Perlu diketahui
+
+- Kalau WARP mati, OpenCode Free berhenti, bukan pindah ke alamat asli
+  servermu. Alamat asli server tidak pernah dipakai untuk OpenCode Free.
+- Alamat baru tidak membantu kalau semua alamat yang dibagikan Cloudflare
+  sudah habis kuotanya hari itu. Limit gratis reset sekitar 08:05 WIB.
+- Yang diganti hanya alamat. Setelah pindah, kirim ulang pesanmu.
+
+## Untuk developer
+
+Cara kerja di dalamnya: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (bahasa
+Inggris).
 
 ```bash
 go vet ./... && go test ./...
 python3 -m unittest discover -s tests
 ```
 
-`usque` (client WARP) dikunci per versi dan SHA-256. Workflow harian membuka
-pull request saat ada rilis baru; tidak ada yang di-merge otomatis.
+## Lisensi
 
-## Lisensi dan kredit
-
-MIT, lihat [LICENSE](LICENSE). Ide rotasinya dari
-[openhop](https://openhop.cfd). Dibangun di atas
-[9Router](https://github.com/decolua/9router) dan
+MIT, lihat [LICENSE](LICENSE). Ide dari [openhop](https://openhop.cfd).
+Dibangun di atas [9Router](https://github.com/decolua/9router) dan
 [usque](https://github.com/Diniboy1123/usque). Tidak berafiliasi dengan
 OpenCode, Cloudflare, atau 9Router.
