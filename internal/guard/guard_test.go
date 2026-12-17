@@ -588,7 +588,7 @@ func TestHistoryAndReport(t *testing.T) {
 		t.Fatalf("egress tracking: %+v", recs)
 	}
 	var buf strings.Builder
-	WriteReport(&buf, recs, time.FixedZone("WIB", 7*3600))
+	WriteReport(&buf, recs, time.FixedZone("WIB", 7*3600), h.now)
 	out := buf.String()
 	for _, want := range []string{"total 2", "Address blocks", "seen 2", "worked at least once 1", "By hour (UTC / WIB)"} {
 		if !strings.Contains(out, want) {
@@ -596,9 +596,33 @@ func TestHistoryAndReport(t *testing.T) {
 		}
 	}
 	var empty strings.Builder
-	WriteReport(&empty, nil, nil)
+	WriteReport(&empty, nil, nil, 0)
 	if !strings.Contains(empty.String(), "No history yet") {
 		t.Fatal("empty report")
+	}
+}
+
+func TestReportPausesMerged(t *testing.T) {
+	// Overlapping pauses (a user error re-probes during a pause) count once,
+	// and a pause still running counts only up to now.
+	recs := []Record{
+		{TS: 1000, Kind: "probe", Class: "limit"},
+		{TS: 1000, Kind: "global_pause", PauseS: 3600},
+		{TS: 2000, Kind: "probe", Class: "limit"},
+		{TS: 2000, Kind: "global_pause", PauseS: 3600},
+		{TS: 9000, Kind: "probe", Class: "limit"},
+		{TS: 9000, Kind: "global_pause", PauseS: 3600},
+	}
+	if got := pauseMinutes(recs, 9600); got != (4600+600)/60.0 {
+		t.Fatalf("pause minutes %v", got)
+	}
+	var buf strings.Builder
+	WriteReport(&buf, recs, nil, 9600)
+	out := buf.String()
+	for _, want := range []string{"Right now", "no working address", "switching paused until about", "87 min paused"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("report missing %q:\n%s", want, out)
+		}
 	}
 }
 

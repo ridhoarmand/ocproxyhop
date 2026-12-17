@@ -54,6 +54,12 @@ Then run `docker compose up -d` again (or **Update the stack** in Portainer).
 | `MASQUE_UPSTREAM_PROXY` | empty | `http://host:port` if your network forces an HTTP proxy |
 | `ROUTER_BASE` | `http://9router:20128` | 9Router address, if your container has another name |
 
+## Time zone
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `TZ` | `UTC` | Time zone for the times in the log and in `ocproxyhop report`, for example `Asia/Jakarta` (log lines then end in `WIB`) |
+
 ## Without the Docker socket
 
 By default ocproxyhop reads the Docker socket to find 9Router and join its

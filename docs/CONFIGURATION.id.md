@@ -56,6 +56,12 @@ Portainer).
 | `MASQUE_UPSTREAM_PROXY` | kosong | `http://host:port` kalau jaringanmu wajib lewat HTTP proxy |
 | `ROUTER_BASE` | `http://9router:20128` | Alamat 9Router, kalau nama container-nya berbeda |
 
+## Zona waktu
+
+| Setelan | Bawaan | Arti |
+|---|---|---|
+| `TZ` | `UTC` | Zona waktu untuk jam di log dan di `ocproxyhop report`, misalnya `Asia/Jakarta` (jam di log jadi berakhiran `WIB`) |
+
 ## Tanpa socket Docker
 
 Secara bawaan ocproxyhop membaca socket Docker untuk menemukan 9Router dan

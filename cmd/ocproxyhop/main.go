@@ -147,6 +147,8 @@ func readJSON(path string, value any) error {
 // report prints the research summary from guard/history.jsonl.
 //
 //	ocproxyhop report [days] [timezone]     e.g. ocproxyhop report 7 Asia/Jakarta
+//
+// The timezone defaults to TZ, or Asia/Jakarta when TZ is not set.
 func report(args []string) int {
 	days := 7.0
 	if len(args) > 0 {
@@ -155,7 +157,11 @@ func report(args []string) int {
 		}
 	}
 	var tz *time.Location
+	// Same zone as the log (TZ) when set, else WIB.
 	name := "Asia/Jakarta"
+	if env := os.Getenv("TZ"); env != "" {
+		name = env
+	}
 	if len(args) > 1 {
 		name = args[1]
 	}
@@ -167,6 +173,7 @@ func report(args []string) int {
 		}
 	}
 	since := float64(time.Now().Unix()) - days*86400
-	guard.WriteReport(os.Stdout, guard.ReadHistory(guard.FromEnv().StateFile, since), tz)
+	guard.WriteReport(os.Stdout, guard.ReadHistory(guard.FromEnv().StateFile, since), tz,
+		float64(time.Now().Unix()))
 	return 0
 }

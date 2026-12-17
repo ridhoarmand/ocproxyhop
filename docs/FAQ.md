@@ -30,6 +30,24 @@ wait, ocproxyhop logs `free_limit_global` and pauses until the earliest one
 comes back, instead of burning WARP identities. Nothing is broken; it tries
 again by itself.
 
+**When does the limit lift?**
+For one address: at its `back_at` time in the log, usually about an hour
+later. During a global limit nobody knows; OpenCode does not announce it. The
+`back_at` it gives is only a promise: on 17 Dec 2026 addresses promised back at
+21:55 WIB were still refused at 23:11 WIB, and each new test got a new promise
+about 70 minutes ahead. ocproxyhop tests again when the pause ends
+(`resume_at`), and at once when you send a message, so free use comes back by
+itself as soon as OpenCode allows it. `ocproxyhop report` shows the current
+state under *Right now*.
+
+**So does WARP help at all? Is this different from openhop?**
+Yes, as long as the limit is per address: switching to a WARP address with
+quota left gets you going again within seconds (the normal case). During a
+global limit no address helps, not WARP, not Tor, not the server's own IP.
+openhop works the same way (WARP and Tor addresses), so it hits the same wall;
+its shared "Turbo" list only helps to find a fresh address faster in the
+normal case. ocproxyhop never sends OpenCode traffic from the server's own IP.
+
 **Why do I have to send my message again after a switch?**
 ocproxyhop only changes the address. The request that hit the limit has
 already failed; your app does not resend it by itself.

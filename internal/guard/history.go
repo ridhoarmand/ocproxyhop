@@ -109,21 +109,80 @@ func quantile(v []float64, q float64) float64 {
 	return s[i]
 }
 
+// pauseMinutes is the wall time covered by global-limit pauses, up to now.
+// A user error during a pause re-probes and records a new pause that overlaps
+// the old one, so the intervals are merged instead of summed.
+func pauseMinutes(recs []Record, now float64) float64 {
+	type span struct{ a, b float64 }
+	var spans []span
+	for _, r := range recs {
+		if r.Kind == "global_pause" && r.PauseS > 0 {
+			spans = append(spans, span{r.TS, math.Min(r.TS+r.PauseS, now)})
+		}
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].a < spans[j].a })
+	total, end := 0.0, math.Inf(-1)
+	for _, s := range spans {
+		if s.b <= end {
+			continue
+		}
+		total += s.b - math.Max(s.a, end)
+		end = s.b
+	}
+	return total / 60
+}
+
 // WriteReport prints a plain-text summary of the records. tz is the extra
-// timezone shown next to UTC (for example WIB).
-func WriteReport(w io.Writer, recs []Record, tz *time.Location) {
+// timezone shown next to UTC (for example WIB). now marks the end of the
+// report: pauses are counted up to it and "Right now" is judged against it.
+func WriteReport(w io.Writer, recs []Record, tz *time.Location, now float64) {
 	if len(recs) == 0 {
 		fmt.Fprintln(w, "No history yet. The guard writes guard/history.jsonl as it probes and hops.")
 		return
 	}
 	first, last := recs[0].TS, recs[len(recs)-1].TS
 	ft := func(ts float64) string { return time.Unix(int64(ts), 0).UTC().Format("2006-01-02 15:04 UTC") }
+	fl := func(ts float64) string {
+		s := ft(ts)
+		if tz != nil {
+			s += time.Unix(int64(ts), 0).In(tz).Format(" (15:04 MST)")
+		}
+		return s
+	}
 	fmt.Fprintf(w, "ocproxyhop report: %s -> %s (%.1f days)\n\n", ft(first), ft(last), (last-first)/86400)
+
+	// Right now: the last probe and whether a global pause is running.
+	var lastProbe, lastOK, pauseEnd float64
+	lastClass := ""
+	for _, r := range recs {
+		switch r.Kind {
+		case "probe":
+			lastProbe, lastClass = r.TS, r.Class
+			if r.Class == "ok" {
+				lastOK = r.TS
+			}
+		case "global_pause":
+			pauseEnd = r.TS + r.PauseS
+		}
+	}
+	fmt.Fprintln(w, "Right now")
+	if lastProbe > 0 {
+		fmt.Fprintf(w, "  last test request %s: %s\n", fl(lastProbe), lastClass)
+	}
+	if lastOK > 0 {
+		fmt.Fprintf(w, "  last working address seen %s\n", fl(lastOK))
+	} else {
+		fmt.Fprintln(w, "  no working address in this period")
+	}
+	if pauseEnd > now && lastClass != "ok" {
+		fmt.Fprintf(w, "  global limit: switching paused until about %s (a user error still triggers a test)\n", fl(pauseEnd))
+	}
+	fmt.Fprintln(w)
 
 	type blockStat struct{ probes, ok, limit int }
 	blocks := map[string]*blockStat{}
 	var probes, oks, limits, globals int
-	var waits, switchMS, standbyMS, coldMS, pauses []float64
+	var waits, switchMS, standbyMS, coldMS []float64
 	var hops, hopOK, standbyHops int
 	byHour := map[int][3]int{} // probes, ok, limit
 	for _, r := range recs {
@@ -169,7 +228,6 @@ func WriteReport(w io.Writer, recs []Record, tz *time.Location) {
 			}
 		case "global_pause":
 			globals++
-			pauses = append(pauses, r.PauseS/60)
 		}
 	}
 
@@ -227,11 +285,7 @@ func WriteReport(w io.Writer, recs []Record, tz *time.Location) {
 		fmt.Fprintln(w)
 	}
 	if globals > 0 {
-		total := 0.0
-		for _, p := range pauses {
-			total += p
-		}
-		fmt.Fprintf(w, "  global limit pauses: %d, %.0f min in total\n", globals, total)
+		fmt.Fprintf(w, "  global limit pauses: %d, %.0f min paused in total\n", globals, pauseMinutes(recs, now))
 	}
 	fmt.Fprintln(w)
 

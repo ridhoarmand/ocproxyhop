@@ -52,7 +52,7 @@ func (g *Guard) Reroll(now float64, source string, enforceGap bool) *bool {
 			"note", "the last hop failed; probing the current egress while the hop endpoint backs off")
 	}
 	if st.PauseUntil != 0 && now < st.PauseUntil {
-		return skip("pause", "pause_left_s", int(st.PauseUntil-now),
+		return skip("pause", "pause_left_s", int(st.PauseUntil-now), "resume_at", st.PauseUntil,
 			"note", "the egress hunt is paused after repeated spent addresses; probing the current egress")
 	}
 	if st.HopBlockedUntil != 0 && now < st.HopBlockedUntil {
@@ -319,7 +319,7 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 			followup = true
 			g.record(Record{Kind: "global_pause", Egress: st.CurrentCanon, PauseS: res.NextDelay})
 			g.log("warn", "free_limit_global", "spent_streak", st.SpentStreak,
-				"resume_in_s", int(res.NextDelay), "note",
+				"resume_in_s", int(res.NextDelay), "resume_at", st.PauseUntil, "note",
 				"every new address is limited too, so the limit is not per address right now; "+
 					"pausing hops until the earliest reset instead of burning WARP identities")
 			g.save()
@@ -332,7 +332,7 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 			}
 			st.PauseUntil = now + pause
 			g.log("error", "spent_pause", "note", "spent/hung egresses in a row; pausing before the next hunt",
-				"spent_streak", st.SpentStreak, "pause_s", int(pause))
+				"spent_streak", st.SpentStreak, "pause_s", int(pause), "resume_at", st.PauseUntil)
 		}
 		allowed, reason := DecideHop(p.Class, st, c, now)
 		if !allowed && strings.HasPrefix(reason, "cooldown") {

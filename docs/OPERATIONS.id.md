@@ -37,8 +37,27 @@ detik). Trafik tetap mengalir selama pindah.
 
 ## Membaca log
 
-`docker logs ocproxyhop` mencetak satu baris JSON per event. Yang perlu
-dikenal:
+`docker logs ocproxyhop` mencetak satu baris JSON per event. Setiap baris
+dimulai dengan jam, lalu level dan nama event:
+
+```text
+{"ts":"2026-12-17 23:11:03 WIB","level":"warn","event":"free_limit_global","resume_at":"2026-12-18 00:00:05 WIB",...}
+```
+
+Jamnya mengikuti `TZ` yang kamu isi (UTC kalau tidak diisi; lihat
+[CONFIGURATION.id.md](CONFIGURATION.id.md#zona-waktu)). Field yang berakhiran
+`_at` ditulis dengan cara yang sama, misalnya `back_at` (kapan menurut OpenCode
+kuota alamat ini kembali) dan `resume_at` (kapan jeda selesai). Baris yang
+diawali `[front]`, `[autosetup]` atau `[supervisor]` adalah teks biasa dari
+bagian lain.
+
+Untuk melihat baris yang penting saja:
+
+```bash
+docker logs --since 1h ocproxyhop 2>&1 | grep -vE 'watchdog_ok|spare_added|\[front\]'
+```
+
+Event yang perlu dikenal:
 
 | Event | Arti |
 |---|---|
@@ -53,7 +72,8 @@ dikenal:
 | `hop_wait_cooldown` | alamat baru juga habis; tunggu beberapa detik lalu coba lagi |
 | `hop_skipped` | pergantian belum diizinkan saat ini; `reason` menjelaskan alasannya |
 | `spent_pause` | banyak alamat habis berturut-turut; berhenti sejenak sebelum mencoba lagi |
-| `free_limit_global` | setiap alamat baru juga kena limit; pindah alamat dijeda sampai reset paling awal |
+| `free_limit_global` | setiap alamat baru juga kena limit; pindah alamat dijeda sampai `resume_at` |
+| `user_wall_hop_skipped` | ada error dari user selama jeda; hanya alamat sekarang yang dites |
 | `standby_ready` | identitas berikutnya sudah hidup dan terverifikasi; pindah berikutnya instan |
 | `wait_for_back` | kuota alamat ini sebentar lagi kembali; menunggu, bukan pindah |
 | `probe_session_bound` | chat uji itu sendiri yang kena limit; pakai chat uji baru |
@@ -80,16 +100,53 @@ docker exec ocproxyhop ocproxyhop report            # 7 hari terakhir, UTC dan W
 docker exec ocproxyhop ocproxyhop report 2 UTC      # 2 hari terakhir, hanya UTC
 ```
 
-Isinya:
+Contoh, di suatu malam saat OpenCode membatasi semua orang:
 
-- berapa request uji yang berhasil atau kena limit, dan berapa lama biasanya
-  kuota kembali (`back_at`);
-- berapa banyak blok alamat berbeda yang dibagikan WARP, dan berapa yang
-  pernah berhasil;
-- pindah alamat: tingkat keberhasilan, median waktu pindah, hot standby vs
-  start dari awal;
-- jeda karena limit global;
-- tabel per jam, untuk melihat kapan pemakaian gratis paling lancar.
+```text
+Right now
+  last test request 2026-12-17 16:11 UTC (23:11 WIB): limit
+  last working address seen 2026-12-17 13:03 UTC (20:03 WIB)
+  global limit: switching paused until about 2026-12-17 17:00 UTC (00:00 WIB) (a user error still triggers a test)
+
+Test requests (probes)
+  total 21   ok   5%   limited  95%
+  quota back after a limit: median 70 min, 90% within 74 min
+
+Address blocks (/64 or IPv4)
+  seen 15   worked at least once 1   only ever limited 14
+  2a09:bac5:3a23:2723::        probes   3  ok   0%
+  ...
+
+Address switches (hops)
+  total 16   ok 100%   via hot standby 3
+  switch time: median 13.1 s   standby 2.3 s   cold start 14.4 s
+  global limit pauses: 4, 140 min paused in total
+
+By hour (UTC / Asia/Jakarta): probes, ok, limited
+  13 / 20     8  ok  12%  limited  88%  #
+  14 / 21     6  ok   0%  limited 100%
+```
+
+Cara membacanya:
+
+- **Right now (saat ini)**: hasil request uji terakhir, kapan terakhir ada
+  alamat yang jalan, dan apakah pindah alamat sedang dijeda karena limit global.
+- **Test requests (request uji)**: seberapa sering request uji berhasil atau
+  kena limit. *Quota back after a limit* adalah waktu tunggu yang diumumkan
+  OpenCode (`back_at`). Saat limit global, ini hanya janji: begitu waktunya
+  tiba, alamat itu sering kena limit lagi dan mendapat `back_at` baru.
+- **Address blocks (blok alamat)**: berapa blok berbeda yang dibagikan WARP,
+  dan berapa yang pernah berhasil. Kalau banyak blok yang *only ever limited*
+  (selalu kena limit), berarti pool WARP sudah terpakai habis atau OpenCode
+  sedang membatasi semua orang.
+- **Address switches (pindah alamat)**: pindah dihitung `ok` kalau alamat baru
+  hidup dan bisa menjangkau opencode.ai; itu belum berarti kuotanya ada.
+  *standby* adalah pindah ke hot standby (beberapa detik), *cold start* harus
+  menyalakan tunnel baru dulu. *Global limit pauses* menghitung jumlah jeda dan
+  lama jeda yang sebenarnya.
+- **By hour (per jam)**: setiap baris adalah satu jam dalam sehari, dalam UTC
+  dan zona waktumu; bar `#` adalah porsi request uji yang berhasil. Setelah
+  beberapa hari, ini menunjukkan jam-jam saat pemakaian gratis paling lancar.
 
 Log dirotasi di sekitar 8 MB (dua file disimpan).
 

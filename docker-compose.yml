@@ -10,6 +10,8 @@ services:
       # TELEGRAM_BOT_TOKEN: "123456:ABC..."
       # TELEGRAM_CHAT_ID: "-1001234567890"
       # TELEGRAM_THREAD_ID: "42"
+      # Optional: time zone for the times in the log (default UTC).
+      # TZ: "Asia/Jakarta"
       # More options: docs/CONFIGURATION.md
     group_add:
       # Group of the Docker socket. Find yours with:
