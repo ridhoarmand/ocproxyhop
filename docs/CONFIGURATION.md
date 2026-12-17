@@ -95,7 +95,9 @@ These have sensible defaults; change them only with a reason.
 | Setting | Default | Meaning |
 |---|---|---|
 | `HOP_COOLDOWN_S` | `75` | minimum time between switches (outside a hunt) |
-| `HUNT_GAP_S` | `12` | shorter gap while hunting right after a spent new address |
+| `HUNT_GAP_S` | `5` | shorter gap while hunting right after a spent new address |
+| `GLOBAL_LIMIT_AFTER` | `5` | this many different addresses limited in a row (with a long wait) = pause hops until the earliest reset; `0` = off |
+| `HOT_STANDBY` | `true` | keep the next WARP identity running and verified, so a switch takes under a second (+15 MB memory) |
 | `REWALL_S` | `180` | a limit within this time after a switch counts as hunting |
 | `MAX_HUNT_HOPS` | `6` | switches per check before waiting for the next one |
 | `MAX_FAILED_HOPS` | `15` | failed or spent switches in a row before pausing |
@@ -116,7 +118,7 @@ These have sensible defaults; change them only with a reason.
 | `TRACE_URL` | `https://cloudflare.com/cdn-cgi/trace` | page used to check `warp=on` |
 | `LOG_LEVEL` | `info` | supervisor log detail |
 | `RESTART_MAX_FAILURES` / `SHUTDOWN_GRACE_S` | `5` / `15` | restarts before giving up, stop timeout |
-| `HEALTH_INTERVAL_S` / `HUNT_SETTLE_S` | `30` / `3` | 9Router health check interval, settle time after a switch |
+| `HEALTH_INTERVAL_S` / `HUNT_SETTLE_S` | `30` / `1` | 9Router health check interval, settle time after a switch |
 | `SPARE_CHECK_S` | `30` | how often the spare pool is checked |
 | `STARTUP_SMOKE_MAX_AGE_S` | `900` | a startup test result older than this is ignored |
 | `CONTROL_ENSURE_OK_S` / `CONTROL_ENSURE_BAD_S` | `60` / `10` | WARP tunnel check interval when healthy / degraded |

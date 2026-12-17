@@ -151,7 +151,7 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 		st.ProbesToday++
 	}
 	if st.PauseUntil != 0 && now >= st.PauseUntil {
-		st.FailedHops, st.SpentStreak, st.PauseUntil = 0, 0, 0
+		st.FailedHops, st.SpentStreak, st.PauseUntil, st.StreakMinBackAt = 0, 0, 0, 0
 	}
 
 	res := CycleResult{NextDelay: c.ProbeInterval}
@@ -194,7 +194,7 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 			lastWorkingModel = p.Model
 		}
 		if p.Class == "ok" {
-			st.SpentStreak, st.FailedHops, st.PauseUntil = 0, 0, 0
+			st.SpentStreak, st.FailedHops, st.PauseUntil, st.StreakMinBackAt = 0, 0, 0, 0
 			st.OKStreak++
 			g.save()
 			res.NextDelay = math.Max(AdaptiveProbeInterval(c, st.OKStreak), float64(p.RetryAfter))
@@ -276,6 +276,9 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 			}
 			st.HopSinceLimit = false
 			st.LastLimitAt = now
+			if p.BackAt > now && (st.StreakMinBackAt == 0 || p.BackAt < st.StreakMinBackAt) {
+				st.StreakMinBackAt = p.BackAt
+			}
 			if canonNow != "" {
 				st.StreakCanon = canonNow
 			}
@@ -299,10 +302,31 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 			g.save()
 			break
 		}
+		// Several different addresses all limited, each returning long after
+		// WaitForBack: the limit is not tied to one address right now (OpenCode
+		// can cap free use globally). More hops would only burn identities, so
+		// pause until the earliest reset; a user wall then is skipped too.
+		if p.Class == "limit" && c.GlobalLimitAfter > 0 && st.SpentStreak >= c.GlobalLimitAfter &&
+			st.StreakMinBackAt-now > c.WaitForBack {
+			until := math.Min(st.StreakMinBackAt, now+3600) + 5
+			st.PauseUntil = math.Max(st.PauseUntil, until)
+			res.NextDelay = math.Ceil(st.PauseUntil - now)
+			followup = true
+			g.log("warn", "free_limit_global", "spent_streak", st.SpentStreak,
+				"resume_in_s", int(res.NextDelay), "note",
+				"every new address is limited too, so the limit is not per address right now; "+
+					"pausing hops until the earliest reset instead of burning WARP identities")
+			g.save()
+			break
+		}
 		if (p.Class == "limit" || p.Class == "hang") && st.SpentStreak >= c.MaxFailedHops {
-			st.PauseUntil = now + c.Backoff
+			pause := c.Backoff
+			if st.StreakMinBackAt > now {
+				pause = math.Max(pause, math.Min(st.StreakMinBackAt-now, 3600))
+			}
+			st.PauseUntil = now + pause
 			g.log("error", "spent_pause", "note", "spent/hung egresses in a row; pausing before the next hunt",
-				"spent_streak", st.SpentStreak, "pause_s", int(c.Backoff))
+				"spent_streak", st.SpentStreak, "pause_s", int(pause))
 		}
 		allowed, reason := DecideHop(p.Class, st, c, now)
 		if !allowed && strings.HasPrefix(reason, "cooldown") {

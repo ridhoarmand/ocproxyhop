@@ -46,6 +46,9 @@ type HopState struct {
 	// The egress reported WARP registration is rate limited with no spare
 	// identity left: hops cannot succeed before this time.
 	HopBlockedUntil float64 `json:"hop_blocked_until"`
+	// StreakMinBackAt is the earliest quota return seen in the current
+	// spent streak.
+	StreakMinBackAt float64 `json:"streak_min_back_at"`
 }
 
 func epoch(t time.Time) float64 { return float64(t.UnixNano()) / 1e9 }

@@ -13,12 +13,22 @@ keeps using 9Router's normal connection.
 
 **Why do I still get "free usage limit" in the afternoon or evening even though
 it keeps switching?**
-OpenCode counts free use per address block (an IPv6 `/64`). Cloudflare WARP
-hands out addresses from a small set of blocks that many people share. Late in
-the UTC day those blocks are often all used up, so every new address is already
-spent. The log then shows many `hop_result` lines followed by `spent_pause`.
-Nothing is broken: the quota resets around 01:05 UTC (08:05 WIB). Mornings
-(UTC) usually work after one or two switches.
+Two reasons, and a switch helps with neither:
+
+1. **All WARP addresses are used up.** OpenCode counts free use per address
+   block (an IPv6 `/64`). Cloudflare WARP hands out addresses from a small set
+   of blocks that many people share, so at busy times every new address is
+   already limited.
+2. **OpenCode limits free use for everyone.** At times every address gets the
+   limit, even one that never used OpenCode before (tested on 17 Dec 2026:
+   WARP IPv6, WARP IPv4, Tor exits in several countries and a fresh server IP
+   were all refused, for every free model).
+
+Each limited address gets its quota back about an hour later (the `back_at`
+time in the log). When several new addresses in a row are limited with a long
+wait, ocproxyhop logs `free_limit_global` and pauses until the earliest one
+comes back, instead of burning WARP identities. Nothing is broken; it tries
+again by itself.
 
 **Why do I have to send my message again after a switch?**
 ocproxyhop only changes the address. The request that hit the limit has
@@ -29,8 +39,8 @@ OpenCode can tie a limit to a chat. Start a new chat or pick another free
 model.
 
 **How much memory does it use?**
-About 25 MB for the whole container, plus about 15 MB per WARP tunnel while two
-run briefly during a switch. The compose file caps it at 512 MB.
+About 35 MB for the whole container, with the hot standby tunnel running
+(about 20 MB with `HOT_STANDBY=false`). The compose file caps it at 512 MB.
 
 **Does it run on ARM, for example an Oracle Cloud Ampere server?**
 Yes. The image is published for `linux/amd64` and `linux/arm64`.

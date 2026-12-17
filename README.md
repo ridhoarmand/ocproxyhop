@@ -111,8 +111,10 @@ In Portainer: open the stack, click **Update the stack**, and turn on
 
 - If WARP is down, OpenCode Free stops instead of using your server's own
   address. Your real address is never used for OpenCode Free.
-- A new address does not help if all the addresses Cloudflare gives out are
-  already used up for the day. The free limit resets around 01:05 UTC.
+- A new address does not help when every address Cloudflare gives out is
+  already limited, or when OpenCode limits free use for everyone at once. An
+  address usually gets its quota back about an hour after hitting the limit;
+  ocproxyhop then pauses instead of switching in vain (`free_limit_global`).
 - It only changes the address. After a switch, send your message again.
 
 ## Documentation

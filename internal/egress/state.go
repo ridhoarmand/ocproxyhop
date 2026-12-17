@@ -46,6 +46,16 @@ type State struct {
 	LastError      string             `json:"last_error"`
 	ActiveSlot     string             `json:"active_slot"`
 	Drain          *Drain             `json:"drain,omitempty"`
+	// Standby is the idle slot already running a verified spare identity,
+	// so the next hop is a switch instead of a cold start.
+	Standby *Standby `json:"standby,omitempty"`
+}
+
+// Standby describes a pre-started, verified idle slot.
+type Standby struct {
+	Slot  string  `json:"slot"`
+	IP    string  `json:"ip"`
+	Since float64 `json:"since"`
 }
 
 func validSlot(s string) bool { return s == "a" || s == "b" }

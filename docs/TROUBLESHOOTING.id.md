@@ -51,12 +51,13 @@ Arti event di log: [OPERATIONS.id.md](OPERATIONS.id.md#membaca-log).
   lalu mengetes alamat baru; `probe_ok` berarti alamatnya jalan. Kirim ulang
   pesannya. Kalau chat yang sama tetap kena limit, buka chat baru atau pilih
   model gratis lain: OpenCode bisa mengikat limit ke satu chat.
-- **Banyak baris `spent_pause` di sore atau malam (UTC).** Bukan bug. WARP
-  membagikan alamat dari sedikit blok `/64` yang dipakai banyak orang;
-  menjelang sore UTC semuanya sudah habis. Setiap alamat baru ternyata sudah
-  terpakai, jadi setelah `MAX_FAILED_HOPS` percobaan berturut-turut guard
-  berhenti sejenak selama `HOP_BACKOFF_S`. Normal lagi setelah reset sekitar
-  01:05 UTC (08:05 WIB). Lihat [FAQ.id.md](FAQ.id.md).
+- **`free_limit_global` atau banyak baris `spent_pause`.** Bukan bug. Setiap
+  alamat baru juga kena limit: entah semua alamat WARP bersama sudah terpakai,
+  atau OpenCode sedang membatasi pemakaian gratis untuk semua orang. Guard
+  berhenti sampai `back_at` paling awal (biasanya kurang dari satu jam), bukan
+  pindah-pindah sia-sia. Error dari user selama jeda tetap memicu request uji,
+  jadi layanan langsung jalan lagi begitu limit dibuka. Lihat
+  [FAQ.id.md](FAQ.id.md).
 - **Hop baru terjadi setelah kamu mencoba ulang request di 9Router.** Sudah
   diperbaiki di image terbaru: jeda hunt yang pendek ditunggu di siklus yang
   sama, dan probe lanjutan tidak dihitung ke `PROBE_DAILY_BUDGET`. Kalau masih

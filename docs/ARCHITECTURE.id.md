@@ -128,7 +128,27 @@ Kalau alamat baru juga sudah habis, guard terus mencari di siklus yang sama:
 jeda hunt yang tinggal kurang dari `HUNT_GAP_S` ditunggu, dan hop yang harus
 menunggu lebih lama menjadwalkan probe "hunt" lanjutan yang tidak dihitung ke
 jatah harian. Setelah `MAX_FAILED_HOPS` alamat habis berturut-turut, guard
-berhenti sejenak selama `HOP_BACKOFF_S` (`spent_pause`).
+berhenti sejenak selama `HOP_BACKOFF_S`, atau sampai `back_at` paling awal
+kalau itu lebih lama (`spent_pause`).
+
+**Limit global.** Kalau `GLOBAL_LIMIT_AFTER` (bawaan 5) alamat berbeda
+berturut-turut kena limit dan masing-masing baru pulih lebih lama dari
+`WAIT_FOR_BACK_S`, berarti limitnya tidak terikat ke alamat: semua blok WARP
+sudah terpakai, atau OpenCode membatasi pemakaian gratis untuk semua orang.
+Guard mencatat `free_limit_global` dan menghentikan hop sampai `back_at` paling
+awal (paling lama satu jam). Error dari user selama jeda tetap memicu request
+uji di alamat sekarang, tapi tanpa pindah alamat.
+
+### Hot standby
+
+Setelah hop, slot lama drain lalu menjadi **hot standby**: identitas cadangan
+dinyalakan di sana dan diverifikasi lebih dulu (`standby_ready`). Hop
+berikutnya cukup mengecek ulang (`warp=on`, belum terpakai, opencode.ai
+menjawab) lalu pindah dalam waktu jauh di bawah satu detik, bukan menyalakan
+usque dari awal (5–10 detik). Kalau alamat standby sempat terpakai, hop kembali
+ke jalur biasa. Standby hanya memakai identitas cadangan; ia tidak pernah
+mendaftar sendiri. `HOT_STANDBY=false` mematikannya (hemat sekitar 15 MB
+memori).
 
 Kalau limit muncul lagi dengan waktu reset yang sama di `/64` yang berbeda,
 berarti chat probe itu sendiri yang kena limit (OpenCode bisa mengikat limit
@@ -144,10 +164,12 @@ ke chat). Guard lalu mengganti sesi probe, bukan menghabiskan alamat lagi.
   20, lalu 30 menit. Hasil hop menyebut `error_kind=rate_limited`; guard
   menunggu, bukan menghitungnya sebagai hop gagal.
 
-Kuota gratis dihitung per blok alamat: IPv6 per `/64`, IPv4 per alamat. WARP
-membagikan alamat dari sedikit blok `/64` yang dipakai banyak orang, jadi
-menjelang sore UTC semua blok bisa sudah habis. Ganti alamat tidak membantu
-saat itu; kuota reset sekitar 01:05 UTC (08:05 WIB).
+Kuota gratis dihitung per blok alamat: IPv6 per `/64`, IPv4 per alamat. Alamat
+yang kena limit memberi tahu kapan kuotanya kembali (`back_at`), biasanya
+sekitar satu jam kemudian. WARP membagikan alamat IPv6 dari sedikit blok `/64`,
+dan exit IPv4-nya satu alamat yang dipakai bersama semua orang di wilayah itu,
+jadi ganti alamat tidak membantu kalau semuanya sudah terpakai, atau kalau
+OpenCode membatasi pemakaian gratis secara global.
 
 ## Sinkron model dan header
 
