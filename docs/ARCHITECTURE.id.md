@@ -245,6 +245,7 @@ Semuanya ada di volume `/var/lib/ocproxyhop`:
 | `warp/egress-state.json` | slot aktif, kesehatan, alamat, epoch, blok habis, drain |
 | `guard/state.json` | state probe dan hop |
 | `guard/heartbeat` | waktu loop guard terakhir |
+| `guard/history.jsonl` | catatan riset untuk `ocproxyhop report` |
 | `autosetup-state.json`, `guard-api-key.json` | hasil setup 9Router |
 | `opencode-sync.json` | model dan header yang dikelola |
 | `supervisor-heartbeat` | healthcheck container |

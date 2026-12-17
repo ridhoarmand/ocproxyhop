@@ -69,6 +69,29 @@ knowing:
 
 Problems and fixes: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
+## Research report
+
+The guard keeps its own log of what happened on which address block
+(`guard/history.jsonl` in the volume: every test request, address switch, and
+global-limit pause). Nothing is sent anywhere. To see a summary:
+
+```bash
+docker exec ocproxyhop ocproxyhop report            # last 7 days, UTC and WIB
+docker exec ocproxyhop ocproxyhop report 2 UTC      # last 2 days, UTC only
+```
+
+It shows:
+
+- how many test requests worked or hit the limit, and how long the quota
+  usually took to come back (`back_at`);
+- how many different address blocks WARP handed out, and how many of them
+  ever worked;
+- address switches: success rate, median switch time, hot standby vs cold start;
+- global-limit pauses;
+- a table per hour of the day, to see when free use works best.
+
+The log rotates at about 8 MB (two files are kept).
+
 ## Update
 
 Images are published to `ghcr.io/ridhoarmand/ocproxyhop-proxy` for every
