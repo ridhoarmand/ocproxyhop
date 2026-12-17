@@ -80,6 +80,7 @@ func (g *Guard) Reroll(now float64, source string, enforceGap bool) *bool {
 	if !ok {
 		level = "error"
 	}
+	g.recordHop(ok, oldPrefix, res, reason)
 	g.log(level, "hop_result", append([]any{"ok", ok, "provider", res["provider"],
 		"old_ip", res["old_ip"], "new_ip", res["new_ip"], "failed_hops", st.FailedHops,
 		"hunt_hops", 1, "reason", reason}, HopResultDetails(res)...)...)
@@ -202,6 +203,8 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 			if st.LastUserErrorModel != "" {
 				um = st.LastUserErrorModel
 			}
+			g.record(Record{Kind: "probe", Egress: st.CurrentCanon, Class: "ok", HTTP: p.Status,
+				Model: p.Model, Trigger: trigger})
 			g.log("info", "probe_ok", "http_status", p.Status, "model", p.Model, "stream", p.Stream,
 				"ok_streak", st.OKStreak, "next_delay_s", int(res.NextDelay), "trigger", trigger, "user_model", um)
 			switch trigger {
@@ -287,6 +290,8 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 		if p.BackAt != 0 {
 			ba = p.BackAt
 		}
+		g.record(Record{Kind: "probe", Egress: st.CurrentCanon, Class: p.Class, HTTP: p.Status,
+			BackAt: p.BackAt, Model: p.Model, Trigger: trigger})
 		g.log("info", "probe", "classification", p.Class, "http_status", p.Status,
 			"retry_after_s", p.RetryAfter, "back_at", ba, "spent_streak", st.SpentStreak,
 			"model", p.Model, "stream", p.Stream, "candidates", candidates, "hunt_hops", res.HuntHops)
@@ -312,6 +317,7 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 			st.PauseUntil = math.Max(st.PauseUntil, until)
 			res.NextDelay = math.Ceil(st.PauseUntil - now)
 			followup = true
+			g.record(Record{Kind: "global_pause", Egress: st.CurrentCanon, PauseS: res.NextDelay})
 			g.log("warn", "free_limit_global", "spent_streak", st.SpentStreak,
 				"resume_in_s", int(res.NextDelay), "note",
 				"every new address is limited too, so the limit is not per address right now; "+
@@ -410,6 +416,7 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 		if !ok {
 			level = "error"
 		}
+		g.recordHop(ok, oldPrefix, hr, reasonOut)
 		g.log(level, "hop_result", append([]any{"ok", ok, "provider", hr["provider"],
 			"old_ip", hr["old_ip"], "new_ip", hr["new_ip"], "failed_hops", st.FailedHops,
 			"hunt_hops", res.HuntHops}, HopResultDetails(hr)...)...)
@@ -463,4 +470,12 @@ func nilIfEmpty(v any) any {
 		return nil
 	}
 	return v
+}
+
+func (g *Guard) recordHop(ok bool, oldPrefix string, res map[string]any, reason string) {
+	standby, _ := res["standby"].(bool)
+	spare, _ := res["used_spare"].(bool)
+	g.record(Record{Kind: "hop", Egress: oldPrefix, NewEgr: Prefix64(str(res["new_ip"])), OK: boolPtr(ok),
+		SwitchMS: toFloat(res["switch_ms"]), Standby: standby, Spare: spare,
+		ErrKind: str(res["error_kind"]), Reason: reason})
 }

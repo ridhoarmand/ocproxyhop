@@ -68,6 +68,31 @@ dikenal:
 
 Masalah dan solusinya: [TROUBLESHOOTING.id.md](TROUBLESHOOTING.id.md).
 
+## Laporan riset
+
+Guard menyimpan catatannya sendiri tentang apa yang terjadi di blok alamat
+mana (`guard/history.jsonl` di volume: setiap request uji, pindah alamat, dan
+jeda karena limit global). Tidak ada yang dikirim ke mana pun. Untuk melihat
+ringkasannya:
+
+```bash
+docker exec ocproxyhop ocproxyhop report            # 7 hari terakhir, UTC dan WIB
+docker exec ocproxyhop ocproxyhop report 2 UTC      # 2 hari terakhir, hanya UTC
+```
+
+Isinya:
+
+- berapa request uji yang berhasil atau kena limit, dan berapa lama biasanya
+  kuota kembali (`back_at`);
+- berapa banyak blok alamat berbeda yang dibagikan WARP, dan berapa yang
+  pernah berhasil;
+- pindah alamat: tingkat keberhasilan, median waktu pindah, hot standby vs
+  start dari awal;
+- jeda karena limit global;
+- tabel per jam, untuk melihat kapan pemakaian gratis paling lancar.
+
+Log dirotasi di sekitar 8 MB (dua file disimpan).
+
 ## Update
 
 Image diterbitkan ke `ghcr.io/ridhoarmand/ocproxyhop-proxy` untuk setiap

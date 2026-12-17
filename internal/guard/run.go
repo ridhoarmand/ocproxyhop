@@ -65,6 +65,12 @@ func Run(ctx context.Context) int {
 			"HOP_TOKEN is empty; the egress control endpoint must reject requests without a token")
 	}
 
+	// Probes are recorded per address block; start from the current one.
+	if g.St.CurrentCanon == "" {
+		if ip := str(asMap(g.egressStatus()["egress"])["ip"]); ip != "" {
+			g.St.CurrentCanon = Prefix64(ip)
+		}
+	}
 	var lastHealth *bool
 	lastWorkingModel := ""
 	var nextProbe, nextWatchdog, nextLogsPoll float64

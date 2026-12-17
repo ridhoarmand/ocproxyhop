@@ -571,3 +571,49 @@ func TestShortLimitsStillHunt(t *testing.T) {
 		t.Fatal("limits without a known far reset must not trigger the global pause")
 	}
 }
+
+func TestHistoryAndReport(t *testing.T) {
+	h := newHarness(t, pLimit, pOK)
+	h.g.St.CurrentCanon = "2a09:bac5:3a24:25d7::"
+	h.g.ProbeCycle("", "periodic", "", h.now)
+	recs := ReadHistory(h.g.Cfg.StateFile, 0)
+	kinds := []string{}
+	for _, r := range recs {
+		kinds = append(kinds, r.Kind+":"+r.Class)
+	}
+	if strings.Join(kinds, ",") != "probe:limit,hop:,probe:ok" {
+		t.Fatalf("records %v", kinds)
+	}
+	if recs[0].Egress != "2a09:bac5:3a24:25d7::" || recs[1].OK == nil || !*recs[1].OK || recs[2].Egress == recs[0].Egress {
+		t.Fatalf("egress tracking: %+v", recs)
+	}
+	var buf strings.Builder
+	WriteReport(&buf, recs, time.FixedZone("WIB", 7*3600))
+	out := buf.String()
+	for _, want := range []string{"total 2", "Address blocks", "seen 2", "worked at least once 1", "By hour (UTC / WIB)"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("report missing %q:\n%s", want, out)
+		}
+	}
+	var empty strings.Builder
+	WriteReport(&empty, nil, nil)
+	if !strings.Contains(empty.String(), "No history yet") {
+		t.Fatal("empty report")
+	}
+}
+
+func TestHistoryRotates(t *testing.T) {
+	h := newHarness(t)
+	old := HistoryMaxBytes
+	HistoryMaxBytes = 200
+	defer func() { HistoryMaxBytes = old }()
+	for i := 0; i < 10; i++ {
+		h.g.record(Record{Kind: "probe", Class: "ok", Egress: "x"})
+	}
+	if _, err := os.Stat(HistoryPath(h.g.Cfg.StateFile) + ".1"); err != nil {
+		t.Fatal("history must rotate")
+	}
+	if n := len(ReadHistory(h.g.Cfg.StateFile, 0)); n == 0 || n > 10 {
+		t.Fatalf("read %d records", n)
+	}
+}

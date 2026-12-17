@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
+	_ "time/tzdata" // report timezones on Alpine without tzdata
 
 	"ocproxyhop/internal/config"
 	"ocproxyhop/internal/discovery"
@@ -73,12 +74,14 @@ func main() {
 		info := discovery.Discover(ctx, cfg)
 		data, _ := json.MarshalIndent(info, "", "  ")
 		fmt.Println(string(data))
+	case "report":
+		os.Exit(report(os.Args[2:]))
 	case "healthcheck":
 		os.Exit(healthcheck(cfg))
 	case "version":
 		fmt.Println("ocproxyhop-go 1")
 	default:
-		fmt.Fprintf(os.Stderr, "usage: %s [supervisor|front|egress|guard|autosetup|discover|healthcheck|version]\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "usage: %s [supervisor|front|egress|guard|report|autosetup|discover|healthcheck|version]\n", os.Args[0])
 		os.Exit(2)
 	}
 }
@@ -139,4 +142,31 @@ func readJSON(path string, value any) error {
 		return err
 	}
 	return json.Unmarshal(data, value)
+}
+
+// report prints the research summary from guard/history.jsonl.
+//
+//	ocproxyhop report [days] [timezone]     e.g. ocproxyhop report 7 Asia/Jakarta
+func report(args []string) int {
+	days := 7.0
+	if len(args) > 0 {
+		if d, err := strconv.ParseFloat(args[0], 64); err == nil && d > 0 {
+			days = d
+		}
+	}
+	var tz *time.Location
+	name := "Asia/Jakarta"
+	if len(args) > 1 {
+		name = args[1]
+	}
+	if name != "UTC" {
+		if loc, err := time.LoadLocation(name); err == nil {
+			tz = loc
+		} else if name == "Asia/Jakarta" {
+			tz = time.FixedZone("WIB", 7*3600)
+		}
+	}
+	since := float64(time.Now().Unix()) - days*86400
+	guard.WriteReport(os.Stdout, guard.ReadHistory(guard.FromEnv().StateFile, since), tz)
+	return 0
 }

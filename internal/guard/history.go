@@ -1,0 +1,256 @@
+package guard
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Record is one line of guard/history.jsonl: what happened on which address
+// block. It feeds `ocproxyhop report`; nothing is sent anywhere.
+type Record struct {
+	TS       float64 `json:"ts"`
+	Kind     string  `json:"kind"`             // probe, hop, global_pause
+	Egress   string  `json:"egress,omitempty"` // /64 or IPv4 the event happened on
+	Class    string  `json:"class,omitempty"`  // probe classification
+	HTTP     int     `json:"http,omitempty"`
+	BackAt   float64 `json:"back_at,omitempty"`
+	Model    string  `json:"model,omitempty"`
+	Trigger  string  `json:"trigger,omitempty"`
+	OK       *bool   `json:"ok,omitempty"`
+	NewEgr   string  `json:"new_egress,omitempty"`
+	SwitchMS float64 `json:"switch_ms,omitempty"`
+	Standby  bool    `json:"standby,omitempty"`
+	Spare    bool    `json:"spare,omitempty"`
+	ErrKind  string  `json:"error_kind,omitempty"`
+	Reason   string  `json:"reason,omitempty"`
+	PauseS   float64 `json:"pause_s,omitempty"`
+}
+
+// HistoryMaxBytes rotates history.jsonl to history.jsonl.1 past this size
+// (about two weeks of a busy guard).
+var HistoryMaxBytes int64 = 8 << 20
+
+// HistoryPath is where the guard keeps its research log.
+func HistoryPath(stateFile string) string {
+	return filepath.Join(filepath.Dir(stateFile), "history.jsonl")
+}
+
+func (g *Guard) record(r Record) {
+	if g.Cfg.StateFile == "" {
+		return
+	}
+	if r.TS == 0 {
+		r.TS = g.Now()
+	}
+	path := HistoryPath(g.Cfg.StateFile)
+	if info, err := os.Stat(path); err == nil && info.Size() > HistoryMaxBytes {
+		_ = os.Rename(path, path+".1")
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	_, _ = f.Write(append(data, '\n'))
+	_ = f.Close()
+}
+
+// ReadHistory loads records newer than since from the rotated and current
+// files, oldest first. Broken lines are skipped.
+func ReadHistory(stateFile string, since float64) []Record {
+	path := HistoryPath(stateFile)
+	var out []Record
+	for _, p := range []string{path + ".1", path} {
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 64<<10), 1<<20)
+		for sc.Scan() {
+			var r Record
+			if json.Unmarshal(sc.Bytes(), &r) == nil && r.TS >= since {
+				out = append(out, r)
+			}
+		}
+		f.Close()
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].TS < out[j].TS })
+	return out
+}
+
+// ---------------------------------------------------------------- report
+
+func pct(n, d int) string {
+	if d == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%3.0f%%", 100*float64(n)/float64(d))
+}
+
+func quantile(v []float64, q float64) float64 {
+	if len(v) == 0 {
+		return 0
+	}
+	s := append([]float64{}, v...)
+	sort.Float64s(s)
+	i := int(math.Round(q * float64(len(s)-1)))
+	return s[i]
+}
+
+// WriteReport prints a plain-text summary of the records. tz is the extra
+// timezone shown next to UTC (for example WIB).
+func WriteReport(w io.Writer, recs []Record, tz *time.Location) {
+	if len(recs) == 0 {
+		fmt.Fprintln(w, "No history yet. The guard writes guard/history.jsonl as it probes and hops.")
+		return
+	}
+	first, last := recs[0].TS, recs[len(recs)-1].TS
+	ft := func(ts float64) string { return time.Unix(int64(ts), 0).UTC().Format("2006-01-02 15:04 UTC") }
+	fmt.Fprintf(w, "ocproxyhop report: %s -> %s (%.1f days)\n\n", ft(first), ft(last), (last-first)/86400)
+
+	type blockStat struct{ probes, ok, limit int }
+	blocks := map[string]*blockStat{}
+	var probes, oks, limits, globals int
+	var waits, switchMS, standbyMS, coldMS, pauses []float64
+	var hops, hopOK, standbyHops int
+	byHour := map[int][3]int{} // probes, ok, limit
+	for _, r := range recs {
+		switch r.Kind {
+		case "probe":
+			probes++
+			b := blocks[r.Egress]
+			if b == nil {
+				b = &blockStat{}
+				blocks[r.Egress] = b
+			}
+			b.probes++
+			h := time.Unix(int64(r.TS), 0).UTC().Hour()
+			c := byHour[h]
+			c[0]++
+			switch r.Class {
+			case "ok":
+				oks++
+				b.ok++
+				c[1]++
+			case "limit":
+				limits++
+				b.limit++
+				c[2]++
+				if r.BackAt > r.TS {
+					waits = append(waits, (r.BackAt-r.TS)/60)
+				}
+			}
+			byHour[h] = c
+		case "hop":
+			hops++
+			if r.OK != nil && *r.OK {
+				hopOK++
+				if r.SwitchMS > 0 {
+					switchMS = append(switchMS, r.SwitchMS)
+					if r.Standby {
+						standbyHops++
+						standbyMS = append(standbyMS, r.SwitchMS)
+					} else {
+						coldMS = append(coldMS, r.SwitchMS)
+					}
+				}
+			}
+		case "global_pause":
+			globals++
+			pauses = append(pauses, r.PauseS/60)
+		}
+	}
+
+	fmt.Fprintln(w, "Test requests (probes)")
+	fmt.Fprintf(w, "  total %d   ok %s   limited %s\n", probes, pct(oks, probes), pct(limits, probes))
+	if len(waits) > 0 {
+		fmt.Fprintf(w, "  quota back after a limit: median %.0f min, 90%% within %.0f min\n",
+			quantile(waits, .5), quantile(waits, .9))
+	}
+	fmt.Fprintln(w)
+
+	everOK := 0
+	for _, b := range blocks {
+		if b.ok > 0 {
+			everOK++
+		}
+	}
+	fmt.Fprintln(w, "Address blocks (/64 or IPv4)")
+	fmt.Fprintf(w, "  seen %d   worked at least once %d   only ever limited %d\n",
+		len(blocks), everOK, len(blocks)-everOK)
+	type kv struct {
+		k string
+		v *blockStat
+	}
+	var list []kv
+	for k, v := range blocks {
+		if k != "" {
+			list = append(list, kv{k, v})
+		}
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].v.probes != list[j].v.probes {
+			return list[i].v.probes > list[j].v.probes
+		}
+		return list[i].k < list[j].k
+	})
+	for i, e := range list {
+		if i == 8 {
+			break
+		}
+		fmt.Fprintf(w, "  %-28s probes %3d  ok %s\n", e.k, e.v.probes, pct(e.v.ok, e.v.probes))
+	}
+	fmt.Fprintln(w)
+
+	fmt.Fprintln(w, "Address switches (hops)")
+	fmt.Fprintf(w, "  total %d   ok %s   via hot standby %d\n", hops, pct(hopOK, hops), standbyHops)
+	if len(switchMS) > 0 {
+		fmt.Fprintf(w, "  switch time: median %.1f s", quantile(switchMS, .5)/1000)
+		if len(standbyMS) > 0 {
+			fmt.Fprintf(w, "   standby %.1f s", quantile(standbyMS, .5)/1000)
+		}
+		if len(coldMS) > 0 {
+			fmt.Fprintf(w, "   cold start %.1f s", quantile(coldMS, .5)/1000)
+		}
+		fmt.Fprintln(w)
+	}
+	if globals > 0 {
+		total := 0.0
+		for _, p := range pauses {
+			total += p
+		}
+		fmt.Fprintf(w, "  global limit pauses: %d, %.0f min in total\n", globals, total)
+	}
+	fmt.Fprintln(w)
+
+	label := "UTC"
+	if tz != nil {
+		label = "UTC / " + tz.String()
+	}
+	fmt.Fprintf(w, "By hour (%s): probes, ok, limited\n", label)
+	for h := 0; h < 24; h++ {
+		c, ok := byHour[h]
+		if !ok {
+			continue
+		}
+		local := ""
+		if tz != nil {
+			lt := time.Date(2000, 1, 1, h, 0, 0, 0, time.UTC).In(tz)
+			local = fmt.Sprintf(" / %02d", lt.Hour())
+		}
+		bar := strings.Repeat("#", int(math.Round(10*float64(c[1])/float64(c[0]))))
+		fmt.Fprintf(w, "  %02d%s  %4d  ok %s  limited %s  %s\n", h, local, c[0], pct(c[1], c[0]), pct(c[2], c[0]), bar)
+	}
+}

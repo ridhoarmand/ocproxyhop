@@ -235,6 +235,7 @@ Everything lives in the `/var/lib/ocproxyhop` volume:
 | `warp/egress-state.json` | active slot, health, address, epoch, spent buckets, drain |
 | `guard/state.json` | probe and hop state |
 | `guard/heartbeat` | last guard loop time |
+| `guard/history.jsonl` | research log for `ocproxyhop report` |
 | `autosetup-state.json`, `guard-api-key.json` | 9Router setup result |
 | `opencode-sync.json` | managed models and headers |
 | `supervisor-heartbeat` | container healthcheck |
