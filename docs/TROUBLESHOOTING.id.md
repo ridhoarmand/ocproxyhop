@@ -58,6 +58,9 @@ Arti event di log: [OPERATIONS.id.md](OPERATIONS.id.md#membaca-log).
   pindah-pindah sia-sia. Error dari user selama jeda tetap memicu request uji,
   jadi layanan langsung jalan lagi begitu limit dibuka. Lihat
   [FAQ.id.md](FAQ.id.md).
+- **Waktu `back_at` sudah lewat tapi masih kena limit.** Saat limit global,
+  OpenCode terus memundurkan `back_at`. Tidak ada yang perlu diperbaiki; guard
+  terus mengetes. Lihat [FAQ.id.md](FAQ.id.md) (*Kapan limitnya lepas?*).
 - **Hop baru terjadi setelah kamu mencoba ulang request di 9Router.** Sudah
   diperbaiki di image terbaru: jeda hunt yang pendek ditunggu di siklus yang
   sama, dan probe lanjutan tidak dihitung ke `PROBE_DAILY_BUDGET`. Kalau masih

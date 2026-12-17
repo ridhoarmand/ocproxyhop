@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"ocproxyhop/internal/logx"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -18,20 +19,9 @@ import (
 	"time"
 )
 
-// logEvent prints one JSON log line, same shape as the Python control.
+// logEvent prints one JSON log line; see package logx.
 func logEvent(event string, kv ...any) {
-	rec := map[string]any{
-		"ts":        time.Now().UTC().Format("2006-01-02T15:04:05Z"),
-		"component": "control",
-		"event":     event,
-	}
-	for i := 0; i+1 < len(kv); i += 2 {
-		if k, ok := kv[i].(string); ok {
-			rec[k] = kv[i+1]
-		}
-	}
-	data, _ := json.Marshal(rec)
-	fmt.Fprintln(os.Stdout, string(data))
+	logx.Event("", "control", event, kv...)
 }
 
 // Control serves /healthz, /status and /hop and runs the background loops.

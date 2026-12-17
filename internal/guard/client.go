@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
+	"ocproxyhop/internal/logx"
 	"strings"
 	"time"
 )
@@ -81,17 +81,9 @@ func New(cfg Config) *Guard {
 	return g
 }
 
-// LogJSON prints {"ts","level","event",...} to stdout like the Python guard.
+// LogJSON prints one JSON log line; see package logx.
 func LogJSON(level, event string, kv ...any) {
-	rec := map[string]any{"ts": time.Now().UTC().Format("2006-01-02T15:04:05Z"),
-		"level": level, "event": event}
-	for i := 0; i+1 < len(kv); i += 2 {
-		if k, ok := kv[i].(string); ok {
-			rec[k] = kv[i+1]
-		}
-	}
-	data, _ := json.Marshal(rec)
-	fmt.Fprintln(os.Stdout, string(data))
+	logx.Event(level, "", event, kv...)
 }
 
 func (g *Guard) log(level, event string, kv ...any) {

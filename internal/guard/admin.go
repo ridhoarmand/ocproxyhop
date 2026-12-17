@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"ocproxyhop/internal/logx"
 	"strconv"
 	"strings"
 	"time"
@@ -460,14 +461,14 @@ func (g *Guard) LogsPollCycle(admin Admin) bool {
 		if st.ProbeLateErrorUntil != 0 && ts <= st.ProbeLateErrorUntil &&
 			st.ProbeLateErrorModel != "" && model == st.ProbeLateErrorModel {
 			g.log("info", "logs_probe_late_error_ignored", "detail_id", rid,
-				"model", st.ProbeLateErrorModel, "ts", ts)
+				"model", st.ProbeLateErrorModel, "error_at", logx.StampUnix(ts))
 			continue
 		}
 		trigger = true
 		if newestModel == "" {
 			newestModel = model
 		}
-		g.log("warn", "logs_user_error_detected", "detail_id", rid, "model", model, "ts", ts,
+		g.log("warn", "logs_user_error_detected", "detail_id", rid, "model", model, "error_at", logx.StampUnix(ts),
 			"note", "new OpenCode Free error in request-details; rerolling the egress before the probe")
 	}
 	if newestModel != "" {

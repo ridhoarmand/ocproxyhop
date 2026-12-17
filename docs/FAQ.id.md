@@ -31,6 +31,25 @@ waktu tunggu yang lama, ocproxyhop mencatat `free_limit_global` dan berhenti
 sampai alamat paling awal pulih, bukan menghabiskan identitas WARP. Tidak ada
 yang rusak; ia mencoba lagi sendiri.
 
+**Kapan limitnya lepas?**
+Untuk satu alamat: pada waktu `back_at` di log, biasanya sekitar satu jam
+kemudian. Saat limit global tidak ada yang tahu pasti, karena OpenCode tidak
+mengumumkannya. `back_at` yang diberikan hanya janji: pada 17 Des 2026, alamat
+yang dijanjikan pulih pukul 21:55 WIB masih ditolak pukul 23:11 WIB, dan setiap
+tes baru mendapat janji baru sekitar 70 menit ke depan. ocproxyhop mengetes
+lagi saat jeda selesai (`resume_at`), dan langsung saat kamu mengirim pesan,
+jadi pemakaian gratis kembali sendiri begitu OpenCode mengizinkan.
+`ocproxyhop report` menunjukkan keadaan sekarang di bagian *Right now*.
+
+**Jadi WARP ada gunanya? Apa bedanya dengan openhop?**
+Ada, selama limitnya per alamat: pindah ke alamat WARP yang kuotanya masih ada
+membuat layanan jalan lagi dalam hitungan detik (kondisi normal). Saat limit
+global, tidak ada alamat yang menolong: bukan WARP, bukan Tor, bukan IP asli
+server. openhop bekerja dengan cara yang sama (alamat WARP dan Tor), jadi
+menabrak tembok yang sama; daftar bersama "Turbo"-nya hanya membantu menemukan
+alamat segar lebih cepat di kondisi normal. ocproxyhop tidak pernah mengirim
+trafik OpenCode dari IP asli server.
+
 **Kenapa setelah pindah alamat saya harus kirim ulang pesan?**
 ocproxyhop hanya mengganti alamat. Request yang kena limit sudah telanjur
 gagal; aplikasimu tidak mengirimnya ulang sendiri.

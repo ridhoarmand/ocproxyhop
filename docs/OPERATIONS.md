@@ -38,8 +38,26 @@ a second). Traffic keeps flowing during the switch.
 
 ## Reading the log
 
-`docker logs ocproxyhop` prints one JSON line per event. The ones worth
-knowing:
+`docker logs ocproxyhop` prints one JSON line per event. Each line starts
+with the time, then the level and the event name:
+
+```text
+{"ts":"2026-12-17 23:11:03 WIB","level":"warn","event":"free_limit_global","resume_at":"2026-12-18 00:00:05 WIB",...}
+```
+
+Times are in the `TZ` you set (UTC if you set none; see
+[CONFIGURATION.md](CONFIGURATION.md#time-zone)). Fields that end in `_at`,
+such as `back_at` (when OpenCode says this address gets its quota back) and
+`resume_at` (when a pause ends), are written the same way. Lines starting with
+`[front]`, `[autosetup]` or `[supervisor]` are plain text from the other parts.
+
+To see only the important lines:
+
+```bash
+docker logs --since 1h ocproxyhop 2>&1 | grep -vE 'watchdog_ok|spare_added|\[front\]'
+```
+
+The events worth knowing:
 
 | Event | Meaning |
 |---|---|
@@ -54,7 +72,8 @@ knowing:
 | `hop_wait_cooldown` | the new address is spent too; waiting a few seconds, then trying again |
 | `hop_skipped` | a switch was not allowed right now; `reason` says why |
 | `spent_pause` | many spent addresses in a row; pausing before trying more |
-| `free_limit_global` | every new address is limited too; pausing switches until the earliest reset |
+| `free_limit_global` | every new address is limited too; pausing switches until `resume_at` |
+| `user_wall_hop_skipped` | a user error came in during a pause; only the current address is tested |
 | `standby_ready` | the next identity is running and verified; the next switch is instant |
 | `wait_for_back` | this address's quota returns in a moment; waiting instead of switching |
 | `probe_session_bound` | the test chat itself is limited; using a new test chat |
@@ -80,15 +99,51 @@ docker exec ocproxyhop ocproxyhop report            # last 7 days, UTC and WIB
 docker exec ocproxyhop ocproxyhop report 2 UTC      # last 2 days, UTC only
 ```
 
-It shows:
+Example, during an evening when OpenCode limited everyone:
 
-- how many test requests worked or hit the limit, and how long the quota
-  usually took to come back (`back_at`);
-- how many different address blocks WARP handed out, and how many of them
-  ever worked;
-- address switches: success rate, median switch time, hot standby vs cold start;
-- global-limit pauses;
-- a table per hour of the day, to see when free use works best.
+```text
+Right now
+  last test request 2026-12-17 16:11 UTC (23:11 WIB): limit
+  last working address seen 2026-12-17 13:03 UTC (20:03 WIB)
+  global limit: switching paused until about 2026-12-17 17:00 UTC (00:00 WIB) (a user error still triggers a test)
+
+Test requests (probes)
+  total 21   ok   5%   limited  95%
+  quota back after a limit: median 70 min, 90% within 74 min
+
+Address blocks (/64 or IPv4)
+  seen 15   worked at least once 1   only ever limited 14
+  2a09:bac5:3a23:2723::        probes   3  ok   0%
+  ...
+
+Address switches (hops)
+  total 16   ok 100%   via hot standby 3
+  switch time: median 13.1 s   standby 2.3 s   cold start 14.4 s
+  global limit pauses: 4, 140 min paused in total
+
+By hour (UTC / Asia/Jakarta): probes, ok, limited
+  13 / 20     8  ok  12%  limited  88%  #
+  14 / 21     6  ok   0%  limited 100%
+```
+
+How to read it:
+
+- **Right now**: the result of the last test, when an address last worked,
+  and whether switching is paused because of a global limit.
+- **Test requests**: how often a test worked or hit the limit. *Quota back
+  after a limit* is the wait OpenCode announced (`back_at`). During a global
+  limit this is only a promise: when the time comes, the address is often
+  limited again and gets a new `back_at`.
+- **Address blocks**: how many different blocks WARP handed out, and how many
+  ever worked. Many blocks that were *only ever limited* means the WARP pool is
+  used up or OpenCode is limiting everyone.
+- **Address switches**: a switch is `ok` when the new address is up and
+  reaches opencode.ai; that does not mean it has quota. *standby* is a switch to
+  the hot standby (a few seconds), *cold start* starts a new tunnel first.
+  *Global limit pauses* counts the pauses and the real time spent paused.
+- **By hour**: each line is one hour of the day, in UTC and your time zone;
+  the `#` bar is the share of tests that worked. After a few days this shows
+  the hours when free use works best.
 
 The log rotates at about 8 MB (two files are kept).
 

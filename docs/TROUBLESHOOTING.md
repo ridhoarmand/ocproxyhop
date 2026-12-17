@@ -57,6 +57,9 @@ What the log events mean: [OPERATIONS.md](OPERATIONS.md#reading-the-log).
   earliest `back_at` (usually within an hour) instead of switching in vain.
   A user error during the pause still triggers a test request, so service
   resumes as soon as the limit lifts. See [FAQ.md](FAQ.md).
+- **The `back_at` time has passed but it is still limited.** During a global
+  limit OpenCode keeps moving `back_at` forward. Nothing to fix; the guard
+  keeps testing. See [FAQ.md](FAQ.md) (*When does the limit lift?*).
 - **A hop happens only after you retry a request in 9Router.** Fixed in
   current images: a short hunt cooldown is waited out in the cycle, and
   follow-up probes do not count against `PROBE_DAILY_BUDGET`. If it still
