@@ -9,6 +9,8 @@ When you run out, ocproxyhop gives OpenCode a new address (through Cloudflare
 WARP) within seconds, so you can keep going. Your other AI providers in
 9Router are not touched.
 
+![How ocproxyhop works](docs/img/how-it-works.svg)
+
 > Changing addresses to get around the free limit may break OpenCode's
 > Terms of Service. Use it at your own risk.
 
@@ -94,7 +96,7 @@ All other options: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 | Still "free usage limit" right after a switch | Send the message again. If that chat stays stuck, start a new chat or pick another free model |
 | Log says `warp=off` | Add `MASQUE_HTTP2: "1"` under `environment:` |
 
-More help: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+More help: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) and [docs/FAQ.md](docs/FAQ.md).
 
 ## Update
 
@@ -113,9 +115,19 @@ In Portainer: open the stack, click **Update the stack**, and turn on
   already used up for the day. The free limit resets around 01:05 UTC.
 - It only changes the address. After a switch, send your message again.
 
-## For developers
+## Documentation
 
-How it works inside: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+| Document | What is in it |
+|---|---|
+| [Configuration](docs/CONFIGURATION.md) | every setting, in plain words |
+| [Operations](docs/OPERATIONS.md) | status, reading the log, updates, rollback, backups |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | log lines and what to do about them |
+| [FAQ](docs/FAQ.md) | common questions, including "why still limited in the evening?" |
+| [Architecture](docs/ARCHITECTURE.md) | how it works inside, with diagrams |
+
+Every document is also available in Indonesian (`*.id.md`).
+
+## For developers
 
 ```bash
 go vet ./... && go test ./...

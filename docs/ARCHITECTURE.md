@@ -1,86 +1,84 @@
 # Architecture
 
-This document summarizes the components and data flow. The rules are simple:
-only OpenCode Free traffic is proxied, WARP MASQUE is the only egress, and there
-is no direct fallback.
+[Bahasa Indonesia](ARCHITECTURE.id.md)
+
+How ocproxyhop works inside. Three rules hold everywhere: only OpenCode Free
+traffic is proxied, Cloudflare WARP (MASQUE) is the only way out, and there is
+no direct fallback.
 
 ## Components
 
+![ocproxyhop architecture](img/architecture.svg)
+
+Everything runs from one Go binary (`ocproxyhop`) with one subcommand per role:
+
 ```
 container ocproxyhop
-  Go supervisor
-    Go front proxy        :1080   SOCKS5 + HTTP CONNECT, auth
-    Go egress             control :18080 (loopback)
+  ocproxyhop supervisor   starts and restarts the others, runs autosetup + sync
+    ocproxyhop front      :1080   SOCKS5 + HTTP CONNECT, password login
+    ocproxyhop egress     control API :18080 (loopback only)
       usque slot a        SOCKS5 127.0.0.1:40000 -> WARP
       usque slot b        SOCKS5 127.0.0.1:40001 -> WARP (next hop / draining)
-      spare keeper        pre-registers WARP identities
-    Go autosetup          9Router dashboard API
-    Go sync               models + headers in 9Router
-    Go guard              probe, hop, watchdog, optional Telegram alerts
+      spare keeper        keeps WARP identities registered in advance
+    ocproxyhop guard      limit detection, hops, pool watchdog, Telegram alerts
 ```
 
-9Router is not modified. Integration uses Proxy Pools and provider overrides.
+`usque` is a small open-source WARP client, pinned by version and SHA-256.
+9Router is not modified: ocproxyhop uses its Proxy Pools and provider overrides.
 
 ## Startup
 
 1. The supervisor creates `proxy-pass` and `hop-token` if they do not exist.
-2. The egress child (`ocproxyhop egress`) moves a pre-slot identity into slot a,
-   writes `upstreams.json`, sets initial health to `degraded`, and serves the
-   control API. With `MASQUE_UPSTREAM_PROXY` it also runs the CONNECT-rewrite
-   shim in-process.
-3. The front child listens on `:1080`, but connections fail while the tunnel is
-   not healthy.
+2. The egress (`ocproxyhop egress`) moves an identity from the older
+   single-slot layout into slot a, writes `upstreams.json`, sets health to
+   `degraded`, and serves the control API. With `MASQUE_UPSTREAM_PROXY` it also
+   runs the CONNECT-rewrite shim for networks that force an HTTP proxy.
+3. The front proxy listens on `:1080`; connections fail until the tunnel is
+   healthy.
 4. The reconciler checks the usque process and a `warp=on` trace. A missing
-   config is registered; a dead tunnel is restarted; repeated failures trigger
-   registration of a new identity.
-5. Once `/healthz` is healthy, autosetup creates the pool, binding, and guard API
-   key.
-6. The guard starts, then model/header sync runs once and repeats on its
-   interval.
+   identity is registered (or taken from the spares), a dead tunnel is
+   restarted, and repeated failures get a new identity.
+5. Once `/healthz` is healthy, autosetup finds 9Router (Docker socket), joins
+   its network, creates the `ocproxyhop` pool, binds it to OpenCode Free, and
+   provisions a guard API key. A "smoke" request checks the path end to end.
+6. The guard starts. Model and header sync runs once, then on its interval.
 
 ## Request flow
 
-1. A client calls 9Router and selects the OpenCode Free provider.
-2. 9Router connects to the pool at
-   `http://ocproxyhop:<pass>@ocproxyhop:1080`.
-3. The front proxy checks auth, opens SOCKS5 to usque, and forwards the target
-   hostname.
-4. usque carries packets over MASQUE; traffic leaves from the WARP address.
-   The front proxy dials the port named in `upstreams.json`, which always
-   points at the active slot.
-5. When the epoch changes (a hop), a relay that has been quiet for 2 s is
+1. A client calls 9Router and picks the OpenCode Free provider.
+2. 9Router connects to the pool at `http://ocproxyhop:<pass>@ocproxyhop:1080`.
+3. The front proxy checks the password and opens SOCKS5 to the active usque
+   slot (the port named in `upstreams.json`).
+4. usque carries the traffic over MASQUE; it leaves from the WARP address.
+5. After a hop (the epoch changes) a relay that has been quiet for 2 s is
    closed at once: it is a pooled keep-alive that would otherwise carry the
-   next request over the old IP. A relay still moving data may finish for up
-   to `HOP_DRAIN_S` (default 60). Any relay also closes after 10 idle minutes.
+   next request over the old address. A relay still moving data may finish for
+   up to `HOP_DRAIN_S` (default 60). Any relay closes after 10 idle minutes.
 6. While health is `degraded` (a repair, not a hop), the front proxy holds new
-   CONNECTs for up to `FRONT_GRACE_S` seconds (default 45). After that the
-   request still fails with 502.
+   connections for up to `FRONT_GRACE_S` (default 45) before failing with 502.
 
 Other providers have no `proxyPoolId`, so they stay direct. `strictProxy` makes
-a proxy failure return 502 instead of falling back to the real IP.
+a proxy failure return 502 instead of falling back to the server's own IP.
 
 ## Quota detection and hop
 
 Signals:
 
-- Polling the dashboard request-details endpoint for new user errors.
-  9Router leaves request-details observability off by default; autosetup
-  enables it (`USER_WALL_DETECTION`) because without it the endpoint never
-  records a user error and the guard would only see its own probes.
-- Autosetup's startup smoke verdict: a `limit` verdict means the egress was
-  already spent before the guard started, so the guard rerolls before its
-  first probe even when the daily probe budget is exhausted.
-- Periodic probes to `/v1/chat/completions` using an available free model.
-  Probes consume quota, so the interval is adaptive and capped per UTC day.
+- **User errors.** The guard polls 9Router's request-details for new OpenCode
+  errors. 9Router keeps that log off by default; autosetup turns it on
+  (`USER_WALL_DETECTION`), otherwise the guard would only see its own probes.
+- **Startup smoke.** If autosetup's smoke request already hit the limit, the
+  guard hops before its first probe, even when the daily probe budget is spent.
+- **Probes.** Small chat requests to `/v1/chat/completions` with a free model.
+  They use quota, so the interval grows while healthy and routine probes are
+  capped per UTC day (`PROBE_DAILY_BUDGET`). Probes that look for a new address
+  after a limit ("hunt" probes) are never capped.
 
-A user error is not just an early-warning signal: the user is already blocked.
-The guard therefore hops first and probes the new egress afterwards. It does not
-probe the old egress first, because a healthy old address would still leave the
-user blocked. Multiple error records from the same request are debounced by
-`USER_WALL_MIN_GAP_S`. Periodic probes keep the early-warning path and do not
-hop while the egress answers.
+A user error means the user is already blocked, so the guard hops first and
+probes the new address afterwards. Several error rows from one request are
+debounced by `USER_WALL_MIN_GAP_S`.
 
-Main classifications:
+Classifications:
 
 | Class | Meaning | Action |
 |---|---|---|
@@ -88,104 +86,119 @@ Main classifications:
 | `limit` / `quota` | 429, `FreeUsageLimitError`, quota | hop |
 | `rate` | generic 429 | wait, probe again |
 | `proxy` | Strict Proxy failure | hop, inspect the pool |
-| `hang` | no HTTP response, but 9Router health is OK | hop |
+| `hang` | no HTTP answer, but 9Router is up | hop |
 | `gate` | `FreeTierError` | do not hop |
 | `unavailable` | model is down | try another free model |
 | `auth` | 401/403 | do not hop |
 | `upstream` | 5xx without proxy/limit markers | back off |
 
-A probe with no HTTP response is a hung egress, not a retryable upstream
-error: 9Router's impersonating client can stall for its full 120 s timeout while
-the pool test still passes. The guard cuts the probe at `PROBE_TIMEOUT_S`
-(75 s) and treats it as `hang` only when `/api/health` still answers; a router
-that is actually down stays `upstream` and never causes a hop.
+A probe with no HTTP answer is a hung egress: 9Router's client can stall for its
+full 120 s while the pool test still passes. The guard cuts the probe at
+`PROBE_TIMEOUT_S` (75 s) and calls it `hang` only when `/api/health` still
+answers; a router that is down stays `upstream` and never causes a hop.
 
-Hop sequence (make-before-break):
+### A hop, step by step
 
-1. Record the old IP from the active slot. Health stays `healthy` throughout;
-   the active slot keeps serving.
-2. Put an identity into the idle slot: a pre-registered spare if one is left,
-   otherwise a new registration (skipped while registration is backing off).
-3. Start usque on the idle slot and verify through its own SOCKS port.
-4. Success requires `warp=on`, a different `/64`, a bucket that is not marked
-   burnt, and an HTTP response from `https://opencode.ai/` through the same
-   SOCKS egress (any status counts; a CONNECT failure does not).
-5. Point `upstreams.json` at the new slot, mark the old bucket burnt, increment
-   the epoch, and save state. The old slot drains for `HOP_DRAIN_S`, then stops.
-6. On failure, stop the candidate and try the next identity. The serving slot
-   is never touched, so a failed hop costs nothing.
+![A hop, step by step](img/hop-sequence.svg)
 
-Identities and registration:
+1. Record the old address. Health stays `healthy`; the active slot keeps serving.
+2. Put an identity into the idle slot: a spare if one is left, otherwise a new
+   registration (skipped while registration is backing off).
+3. Start usque on the idle slot and verify through its own SOCKS port: `warp=on`,
+   a different `/64`, a bucket not marked spent, and an HTTP answer from
+   `https://opencode.ai/` (any status counts; a connect failure does not).
+4. Point `upstreams.json` at the new slot, mark the old bucket spent, raise the
+   epoch, and save state. The old slot drains for `HOP_DRAIN_S`, then stops.
+5. If verification fails, stop the candidate and try the next identity. The
+   serving slot is never touched, so a failed hop costs the user nothing.
 
-- `masque/spare/` keeps `SPARE_IDENTITIES` registered configs (default 2). A
-  background thread refills it, at most one registration per
-  `SPARE_REFILL_MIN_S`, outside the hop lock so it never delays a hop.
+A hop waits up to 60 s for a routine health check that holds the egress lock,
+instead of failing with "another hop is running".
+
+### Hunting for a working address
+
+If the new address is spent too, the guard keeps looking in the same cycle: a
+hunt cooldown that ends within `HUNT_GAP_S` is waited out, and a hop that must
+wait longer schedules a follow-up "hunt" probe that does not count against the
+daily budget. After `MAX_FAILED_HOPS` spent addresses in a row it pauses for
+`HOP_BACKOFF_S` (`spent_pause`).
+
+If a limit comes back with the same reset time on a different `/64`, the probe
+chat itself is limited (OpenCode can tie a limit to a chat). The guard then
+rotates its probe session instead of burning more addresses.
+
+### Identities and registration
+
+- `masque/spare/` keeps `SPARE_IDENTITIES` registered identities (default 2).
+  A background loop refills it, at most once per `SPARE_REFILL_MIN_S`, outside
+  the hop lock so it never delays a hop.
 - When usque cannot parse Cloudflare's reply (`invalid character 'e'`, the
   plain-text `error code: 1015` rate-limit page), registration pauses for 10,
-  20, then 30 minutes. The hop result says `error_kind=rate_limited`; the
-  guard waits for the pause instead of counting failed hops.
+  then 20, then 30 minutes. The hop result says `error_kind=rate_limited`; the
+  guard waits instead of counting failed hops.
 
-After a user wall, the guard rerolls first and then probes the new egress. A
-successful probe means the new address works; retry the request. If the same
-chat stays limited, start a new chat or switch free model. On periodic probes,
-the guard probes before hopping. If a limit reappears with the same reset time on
-a different `/64`, the probe chat itself is treated as limited: the guard rotates
-its session hint and probes the same egress again. A different reset time means
-the new bucket is spent and the guard looks for another hop. After several
-consecutive failures it pauses.
-
-Free quota is counted per egress block: IPv6 per `/64`, IPv4 per address.
-OpenCode can also bind a limit to a chat, so a chat that hit the limit may stay
-limited on every egress; the guard handles that case with a fresh probe chat.
-Rotation does not help when every bucket obtained is already spent.
+Free quota is counted per address block: IPv6 per `/64`, IPv4 per address.
+WARP hands out addresses from a small set of `/64` blocks shared by many users,
+so late in the UTC day every block can already be spent. Rotation cannot help
+then; the quota resets around 01:05 UTC.
 
 ## Model and header sync
 
-The catalog is read from `https://opencode.ai/zen/v1/models` with
-`x-opencode-client: desktop` and the OpenCode client User-Agent. This request is
+The free model list is read from `https://opencode.ai/zen/v1/models` with
+`x-opencode-client: desktop` and the OpenCode User-Agent. This request is
 direct and carries only metadata.
 
-Filtering follows the 9Router resolver: ids ending in `-free` or equal to
-`big-pickle`. An empty catalog is an error, not an instruction to delete every
-model.
+Filtering follows 9Router: ids ending in `-free`, or `big-pickle`. An empty
+list is treated as an error, never as "delete every model".
 
 Writes to 9Router:
 
-- Models are written through `POST /api/models/custom`.
-- Only rows added by this program are removed.
-- Headers are written through `PUT /api/providers/opencode/overrides`, keeping
-  other user overrides.
+- models through `POST /api/models/custom`; only rows this program added are
+  removed;
+- headers through `PUT /api/providers/opencode/overrides`, keeping other
+  overrides.
 
-Ownership state is stored in `<state>/opencode-sync.json`.
+Ownership is stored in `<state>/opencode-sync.json`.
 
 ## Dashboard login
 
-The poll and the watchdog share one dashboard session. A failed login backs off
-(30 s, 60 s, 2 min, 5 min, or the server's `Retry-After` when longer): 9Router
-locks a source IP after five failed logins and extends the lock on each retry.
-The status code and server message are logged; a skipped attempt is not.
+The request-details poll and the watchdog share one dashboard session. A failed
+login backs off (30 s, 60 s, 2 min, 5 min, or the server's `Retry-After` when
+longer): 9Router locks an address after five failed logins and extends the lock
+on every retry. The status code and server message are logged; skipped
+attempts are not.
 
 ## Alerts
 
 With `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` (and `TELEGRAM_THREAD_ID` for a
-forum topic) the guard sends one message when a problem has lasted past its
-threshold, repeats at most every `ALERT_COOLDOWN_S`, and sends a recovery
-message when it clears: guard blind (login or watchdog failing,
-`ALERT_BLIND_AFTER_S`), 9Router down, egress degraded (`ALERT_EGRESS_AFTER_S`),
-failed-hop cap reached, registration rate limited, repeated probe auth failures.
+topic) the guard sends one message when a problem has lasted past its
+threshold, repeats it at most every `ALERT_COOLDOWN_S`, and sends a recovery
+message when it clears:
+
+| Alert | When |
+|---|---|
+| `guard_blind` | cannot log in to the dashboard or verify the pool for `ALERT_BLIND_AFTER_S` |
+| `router_down` | 9Router `/api/health` fails for `ALERT_BLIND_AFTER_S` |
+| `egress_down` | WARP egress degraded for `ALERT_EGRESS_AFTER_S` |
+| `hop_gave_up` | `MAX_FAILED_HOPS` failed hops in a row |
+| `register_rate_limited` | Cloudflare limits registration and no spare is left |
+| `probe_auth` | probes rejected with 401/403 twice in a row |
 
 ## Pool watchdog
 
-On each interval the guard logs in to the dashboard and checks:
+Every `WATCHDOG_INTERVAL_S` the guard checks that:
 
 - the pool exists and is Active,
-- `strictProxy` is ON,
+- `strictProxy` is on,
 - the pool URL matches,
-- the OpenCode provider binding points to this pool.
+- `noProxy` does not exclude `opencode.ai`,
+- OpenCode Free is bound to this pool, with no `rotateStrategy` that would make
+  9Router ignore the binding.
 
-An inactive pool or disabled Strict Proxy is repaired. If the pool test still
-fails after a hop, the pool is left Active + Strict so requests fail with 502
-rather than leaving directly.
+Problems are repaired. The pool is tested only after a repair, because a failed
+test deactivates a pool on the 9Router side. If the test still fails after a
+hop, the pool is left Active + Strict so requests fail with 502 rather than
+leaving directly.
 
 ## Runtime state
 
@@ -193,24 +206,27 @@ Everything lives in the `/var/lib/ocproxyhop` volume:
 
 | Path | Contents |
 |---|---|
-| `proxy-pass`, `hop-token` | front and control secrets |
-| `warp/masque/config.json` | usque registration |
-| `warp/masque/usque.log` | tunnel log |
-| `warp/upstreams.json` | upstream for the front proxy |
-| `warp/egress-state.json` | health, IP, epoch, burnt buckets |
+| `proxy-pass`, `hop-token` | front proxy password, control API token |
+| `warp/masque/slot-a/`, `slot-b/` | `config.json` (WARP identity), `usque.log`, `usque.pid` |
+| `warp/masque/spare/` | spare identities for the next hop |
+| `warp/masque/register-state.json` | registration backoff |
+| `warp/masque/last-register.json` | last registration error |
+| `warp/upstreams.json` | which slot port the front proxy uses |
+| `warp/egress-state.json` | active slot, health, address, epoch, spent buckets, drain |
 | `guard/state.json` | probe and hop state |
+| `guard/heartbeat` | last guard loop time |
 | `autosetup-state.json`, `guard-api-key.json` | 9Router setup result |
 | `opencode-sync.json` | managed models and headers |
-| `supervisor-heartbeat` | healthcheck heartbeat |
+| `supervisor-heartbeat` | container healthcheck |
 
-The epoch increases with every new identity; the front proxy uses it to close
-old tunnels.
+The identity files are credentials for WARP: never print or share them.
 
 ## Limits
 
 - WARP is a Cloudflare service; availability and policy are outside this
-  project's control.
-- The 9Router dashboard API can change between versions. API changes make
-  autosetup, sync, or the watchdog fail hard; chat stays fail-closed.
-- `usque` is pinned by version and SHA-256 and is not downloaded automatically.
+  project's control. Addresses come from a small shared pool of `/64` blocks.
+- The 9Router dashboard API can change between versions. A change makes
+  autosetup, sync, or the watchdog fail loudly; chat stays fail-closed.
+- `usque` updates arrive as pull requests from the `usque-bump` workflow; a
+  person reviews and merges them. See [OPERATIONS.md](OPERATIONS.md).
 - A network that blocks both UDP and TCP 443 cannot be used.

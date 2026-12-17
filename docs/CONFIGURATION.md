@@ -67,9 +67,65 @@ network. To avoid that:
 
 ## Rarely needed
 
-`AUTOSETUP_ENABLED`, `NINE_ROUTER_API_KEY`, `PROXY_URL`, `PROXY_HOST`,
-`PROXY_USER`, `PROXY_PASS`, `HOP_TOKEN`, `FRONT_GRACE_S`,
-`OPENCODE_SYNC_ENABLED`, `OPENCODE_SYNC_INTERVAL_S`, `USER_WALL_DETECTION`,
-`USER_WALL_MIN_GAP_S`, `USER_WALL_RECENT_S`, `LOGS_POLL_ENABLED`,
-`WATCHDOG_ENABLED`, `MASQUE_INSECURE`. See
-[ARCHITECTURE.md](ARCHITECTURE.md) for what they do.
+These have sensible defaults; change them only with a reason.
+
+**9Router and setup**
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AUTOSETUP_ENABLED` | `true` | `false` = create the pool in 9Router yourself (then set `NINE_ROUTER_API_KEY`) |
+| `NINE_ROUTER_API_KEY` | empty | 9Router API key for the guard's test requests in manual mode |
+| `ROUTER_CONTAINER` / `ROUTER_PORT` | `9router` / `20128` | where autosetup looks for 9Router |
+| `POOL_NAME` | `ocproxyhop` | name of the proxy pool in 9Router |
+| `GUARD_KEY_NAME` | `ocproxyhop` | name of the API key autosetup creates |
+| `PROXY_URL`, `PROXY_HOST` | empty | pool address when discovery picks a wrong one |
+| `PROXY_USER` / `PROXY_PASS` | `ocproxyhop` / generated | front proxy login (the password is stored in the volume) |
+| `HOP_TOKEN` | generated | token for the internal control API |
+| `PROXY_ALIAS` / `PROXY_PORT` | `ocproxyhop` / `1080` | network alias and port 9Router uses to reach the proxy |
+| `HOST_IP` | empty | host address offered to 9Router when discovery cannot find a shared network |
+| `AUTOSETUP_HEALTH_TIMEOUT_S` / `AUTOSETUP_SMOKE_TIMEOUT_S` | `120` / `120` | how long autosetup waits for 9Router and for its test request |
+| `AUTOSETUP_RETRY_S` | `60` | wait before autosetup tries again |
+| `SKIP_SMOKE` | `false` | skip autosetup's end-to-end test request |
+| `OPENCODE_SYNC_ENABLED` / `OPENCODE_SYNC_INTERVAL_S` | `true` / `21600` | keep the free model list in 9Router up to date |
+| `USER_WALL_DETECTION` | `true` | turn on 9Router's request log so user errors are seen |
+| `LOGS_POLL_ENABLED`, `WATCHDOG_ENABLED` | `true` | the request-log reader and the pool watchdog |
+
+**Switching and hunting**
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `HOP_COOLDOWN_S` | `75` | minimum time between switches (outside a hunt) |
+| `HUNT_GAP_S` | `12` | shorter gap while hunting right after a spent new address |
+| `REWALL_S` | `180` | a limit within this time after a switch counts as hunting |
+| `MAX_HUNT_HOPS` | `6` | switches per check before waiting for the next one |
+| `MAX_FAILED_HOPS` | `15` | failed or spent switches in a row before pausing |
+| `HOP_BACKOFF_S` | `180` | pause after a failed switch, and after `MAX_FAILED_HOPS` spent ones |
+| `WAIT_FOR_BACK_S` | `150` | wait instead of switching when the quota returns this soon |
+| `REPROBE_AFTER_HOP_S` | `15` | check the new address this soon after a switch |
+| `USER_WALL_MIN_GAP_S` / `USER_WALL_RECENT_S` | `12` / `120` | merge repeated user errors / ignore older ones |
+| `HOP_TIMEOUT_S` | `480` | how long the guard waits for one switch |
+| `SPARE_MAX_AGE_S` | `604800` | throw away spare identities older than this (7 days) |
+| `FRONT_GRACE_S` | `45` | hold new connections during a repair before answering 502 |
+
+**Process and network**
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `MASQUE_INSECURE` | empty | `1` = skip WARP certificate pinning (trusted networks only) |
+| `MASQUE_SOCKS_PORT` / `MASQUE_SOCKS_PORT_ALT` | `40000` / `40001` | internal ports of the two WARP slots |
+| `TRACE_URL` | `https://cloudflare.com/cdn-cgi/trace` | page used to check `warp=on` |
+| `LOG_LEVEL` | `info` | supervisor log detail |
+| `RESTART_MAX_FAILURES` / `SHUTDOWN_GRACE_S` | `5` / `15` | restarts before giving up, stop timeout |
+| `HEALTH_INTERVAL_S` / `HUNT_SETTLE_S` | `30` / `3` | 9Router health check interval, settle time after a switch |
+| `SPARE_CHECK_S` | `30` | how often the spare pool is checked |
+| `STARTUP_SMOKE_MAX_AGE_S` | `900` | a startup test result older than this is ignored |
+| `CONTROL_ENSURE_OK_S` / `CONTROL_ENSURE_BAD_S` | `60` / `10` | WARP tunnel check interval when healthy / degraded |
+| `MASQUE_SHIM_PORT` | `18081` | internal port of the shim used with `MASQUE_UPSTREAM_PROXY` |
+| `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker API used for discovery |
+| `INITIAL_PASSWORD`, `WARP_PROXY_USER`, `WARP_PROXY_PASS` | — | older names for `ROUTER_PASSWORD`, `PROXY_USER`, `PROXY_PASS` |
+| `ALLOW_NO_HOP_TOKEN` | empty | development only: run the control API without a token |
+
+Paths, internal ports and file names (`OC_*`, `WARP_STATE_DIR`, `*_FILE`,
+`CONTROL_*`, `FRONT_PROXY_*`, `HOP_URL`, `EXPECTED_PROXY_URL`, `USQUE_BIN`) are set by the
+image and the supervisor; leave them alone. How the pieces fit:
+[ARCHITECTURE.md](ARCHITECTURE.md).
