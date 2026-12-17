@@ -53,7 +53,11 @@ type Config struct {
 	ExpectedProxyURL   string
 	StateFile          string
 	AlertBlindAfter    float64
-	AlertEgressAfter   float64
+	// GlobalLimitAfter: this many different addresses limited in a row,
+	// all returning later than WaitForBack, means the limit is not per
+	// address right now; hops pause until the earliest reset.
+	GlobalLimitAfter int
+	AlertEgressAfter float64
 }
 
 // Defaults returns the built-in configuration.
@@ -63,8 +67,8 @@ func Defaults() Config {
 		ProbeInterval: 600, ProbeTimeout: 75,
 		HopURL: "http://127.0.0.1:18080/hop", HopTimeout: 480,
 		Cooldown: 75, Backoff: 180, MaxFailedHops: 15, HealthInterval: 30,
-		ReprobeAfterHop: 15, WaitForBack: 150, Rewall: 180, HuntGap: 12,
-		MaxHuntHops: 6, HuntSettle: 3, ProbeIntervalMax: 1800, ProbeDailyBudget: 40,
+		ReprobeAfterHop: 15, WaitForBack: 150, Rewall: 180, HuntGap: 5,
+		MaxHuntHops: 6, HuntSettle: 1, GlobalLimitAfter: 5, ProbeIntervalMax: 1800, ProbeDailyBudget: 40,
 		WatchdogEnabled: true, WatchdogInterval: 300,
 		LogsPollEnabled: true, LogsPollInterval: 10,
 		UserWallRecent: 120, UserWallMinGap: 12,
@@ -153,5 +157,6 @@ func FromEnv() Config {
 		StateFile:          stateFile,
 		AlertBlindAfter:    envNum("ALERT_BLIND_AFTER_S", d.AlertBlindAfter),
 		AlertEgressAfter:   envNum("ALERT_EGRESS_AFTER_S", d.AlertEgressAfter),
+		GlobalLimitAfter:   int(envNum("GLOBAL_LIMIT_AFTER", float64(d.GlobalLimitAfter))),
 	}
 }

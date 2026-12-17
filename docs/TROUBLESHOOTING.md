@@ -51,12 +51,12 @@ What the log events mean: [OPERATIONS.md](OPERATIONS.md#reading-the-log).
   and then tests the new address; `probe_ok` means it works. Send the message
   again. If the same chat stays limited, start a new chat or pick another free
   model: OpenCode can tie a limit to a chat.
-- **Many `spent_pause` lines in the afternoon or evening (UTC).** Not a bug.
-  WARP hands out addresses from a small set of `/64` blocks shared by many
-  people; late in the UTC day they are all used up. Every new address is
-  spent, so after `MAX_FAILED_HOPS` tries in a row the guard pauses for
-  `HOP_BACKOFF_S`. Things recover after the reset around 01:05 UTC
-  (08:05 WIB). See [FAQ.md](FAQ.md).
+- **`free_limit_global` or many `spent_pause` lines.** Not a bug. Every new
+  address was limited too: either all shared WARP addresses are used up, or
+  OpenCode is limiting free use for everyone. The guard pauses until the
+  earliest `back_at` (usually within an hour) instead of switching in vain.
+  A user error during the pause still triggers a test request, so service
+  resumes as soon as the limit lifts. See [FAQ.md](FAQ.md).
 - **A hop happens only after you retry a request in 9Router.** Fixed in
   current images: a short hunt cooldown is waited out in the cycle, and
   follow-up probes do not count against `PROBE_DAILY_BUDGET`. If it still

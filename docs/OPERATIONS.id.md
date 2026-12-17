@@ -16,6 +16,7 @@ docker exec ocproxyhop sh -c 'curl -s -H "Authorization: Bearer $(cat /var/lib/o
 | `egress.ip`, `egress.warp` | alamat sekarang dan `warp=on` |
 | `active_slot` | slot usque yang sedang melayani trafik (`a` atau `b`) |
 | `draining` | slot sebelumnya yang masih menyelesaikan koneksi lama, atau `null` |
+| `standby` | slot menganggur yang sudah menjalankan identitas berikutnya (hot standby), atau `null` |
 | `spares` | identitas WARP yang siap untuk pindah berikutnya |
 | `register_backoff_s` | sisa detik jeda pendaftaran dari Cloudflare (0 = tidak ada) |
 | `burnt` | blok alamat yang diketahui habis hari ini, beserta waktu resetnya |
@@ -30,8 +31,9 @@ dan egress.
 docker exec ocproxyhop sh -c 'curl -s -X POST -H "Authorization: Bearer $(cat /var/lib/ocproxyhop/hop-token)" http://127.0.0.1:18080/hop'
 ```
 
-Jawabannya berisi `ok`, IP baru, slot, `switch_ms`, dan apakah cadangan
-dipakai. Trafik tetap mengalir selama pindah.
+Jawabannya berisi `ok`, IP baru, slot, `switch_ms`, apakah cadangan dipakai,
+dan `standby: true` kalau hot standby sudah siap (pindah jauh di bawah satu
+detik). Trafik tetap mengalir selama pindah.
 
 ## Membaca log
 
@@ -51,6 +53,8 @@ dikenal:
 | `hop_wait_cooldown` | alamat baru juga habis; tunggu beberapa detik lalu coba lagi |
 | `hop_skipped` | pergantian belum diizinkan saat ini; `reason` menjelaskan alasannya |
 | `spent_pause` | banyak alamat habis berturut-turut; berhenti sejenak sebelum mencoba lagi |
+| `free_limit_global` | setiap alamat baru juga kena limit; pindah alamat dijeda sampai reset paling awal |
+| `standby_ready` | identitas berikutnya sudah hidup dan terverifikasi; pindah berikutnya instan |
 | `wait_for_back` | kuota alamat ini sebentar lagi kembali; menunggu, bukan pindah |
 | `probe_session_bound` | chat uji itu sendiri yang kena limit; pakai chat uji baru |
 | `probe_budget_exhausted` | jatah request uji rutin hari ini habis (pindah alamat tetap jalan) |

@@ -529,3 +529,45 @@ func TestStateCompatibleWithPythonFile(t *testing.T) {
 		t.Fatalf("roundtrip %+v", st2)
 	}
 }
+
+// 2026-12-17: every new address (WARP v6/v4, Tor, even a never-used IP) was
+// limited with ~1 h to go. The guard must stop hopping instead of burning
+// identities every few minutes.
+func TestGlobalLimitPausesUntilEarliestReset(t *testing.T) {
+	limitAt := func(min float64) ProbeResult {
+		return ProbeResult{Class: "limit", Status: 429, BackAt: t0 + min*60}
+	}
+	h := newHarness(t, limitAt(50), limitAt(45), limitAt(55), limitAt(42), limitAt(48), pOK)
+	h.g.Cfg.GlobalLimitAfter = 5
+	r := h.g.ProbeCycle("", "periodic", "", h.now)
+	if !h.has("free_limit_global") {
+		t.Fatalf("no global pause: %v", h.names())
+	}
+	if len(h.hops) != 4 {
+		t.Fatalf("hops before the pause = %d, want 4", len(h.hops))
+	}
+	wantUntil := t0 + 42*60 + 5
+	if h.g.St.PauseUntil < wantUntil-30 || h.g.St.PauseUntil > wantUntil+30 {
+		t.Fatalf("pause until %v, want about %v", h.g.St.PauseUntil, wantUntil)
+	}
+	if !r.Followup || r.NextDelay < 2400 {
+		t.Fatalf("next check should be at the reset: %+v", r)
+	}
+	// A user wall during the pause probes but does not hop.
+	h.events, h.probes = nil, []ProbeResult{limitAt(60)}
+	h.g.ProbeCycle("", "logs", "", h.now+60)
+	if len(h.hops) != 4 || !h.has("user_wall_hop_skipped") {
+		t.Fatalf("hopped during a global pause: %v", h.names())
+	}
+}
+
+func TestShortLimitsStillHunt(t *testing.T) {
+	// Spent addresses without a known far reset are treated per address:
+	// no global pause, keep hunting.
+	h := newHarness(t, pLimit, pLimit, pLimit, pLimit, pLimit, pOK)
+	h.g.Cfg.GlobalLimitAfter = 5
+	h.g.ProbeCycle("", "periodic", "", h.now)
+	if h.has("free_limit_global") {
+		t.Fatal("limits without a known far reset must not trigger the global pause")
+	}
+}

@@ -17,6 +17,7 @@ docker exec ocproxyhop sh -c 'curl -s -H "Authorization: Bearer $(cat /var/lib/o
 | `egress.ip`, `egress.warp` | current address and `warp=on` |
 | `active_slot` | which usque slot serves traffic (`a` or `b`) |
 | `draining` | the previous slot still finishing old connections, or `null` |
+| `standby` | the idle slot already running the next identity (hot standby), or `null` |
 | `spares` | WARP identities ready for the next switch |
 | `register_backoff_s` | seconds left on a Cloudflare registration pause (0 = none) |
 | `burnt` | address blocks known to be spent today, with their reset time |
@@ -31,8 +32,9 @@ and the egress.
 docker exec ocproxyhop sh -c 'curl -s -X POST -H "Authorization: Bearer $(cat /var/lib/ocproxyhop/hop-token)" http://127.0.0.1:18080/hop'
 ```
 
-The answer shows `ok`, the new IP, the slot, `switch_ms`, and whether a spare
-was used. Traffic keeps flowing during the switch.
+The answer shows `ok`, the new IP, the slot, `switch_ms`, whether a spare was
+used, and `standby: true` when the hot standby was ready (switch in well under
+a second). Traffic keeps flowing during the switch.
 
 ## Reading the log
 
@@ -52,6 +54,8 @@ knowing:
 | `hop_wait_cooldown` | the new address is spent too; waiting a few seconds, then trying again |
 | `hop_skipped` | a switch was not allowed right now; `reason` says why |
 | `spent_pause` | many spent addresses in a row; pausing before trying more |
+| `free_limit_global` | every new address is limited too; pausing switches until the earliest reset |
+| `standby_ready` | the next identity is running and verified; the next switch is instant |
 | `wait_for_back` | this address's quota returns in a moment; waiting instead of switching |
 | `probe_session_bound` | the test chat itself is limited; using a new test chat |
 | `probe_budget_exhausted` | today's routine test requests are used up (switching still works) |

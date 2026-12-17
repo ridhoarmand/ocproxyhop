@@ -121,7 +121,25 @@ If the new address is spent too, the guard keeps looking in the same cycle: a
 hunt cooldown that ends within `HUNT_GAP_S` is waited out, and a hop that must
 wait longer schedules a follow-up "hunt" probe that does not count against the
 daily budget. After `MAX_FAILED_HOPS` spent addresses in a row it pauses for
-`HOP_BACKOFF_S` (`spent_pause`).
+`HOP_BACKOFF_S`, or until the earliest `back_at` when that is later
+(`spent_pause`).
+
+**Global limit.** When `GLOBAL_LIMIT_AFTER` (default 5) different addresses in
+a row are limited and each returns later than `WAIT_FOR_BACK_S`, the limit is
+not tied to an address: every WARP block is used up, or OpenCode caps free use
+for everyone. The guard logs `free_limit_global` and pauses hops until the
+earliest `back_at` (at most an hour). User errors during the pause still
+trigger a test request on the current address, but no switch.
+
+### Hot standby
+
+After a hop the old slot drains, then becomes the **hot standby**: a spare
+identity is started there and verified in advance (`standby_ready`). The next
+hop re-checks it (`warp=on`, not spent, opencode.ai answers) and switches in
+well under a second, instead of starting usque from scratch (5–10 s). If the
+standby address got spent meanwhile, the hop falls back to the normal path.
+Only spare identities are used for the standby; it never registers on its own.
+`HOT_STANDBY=false` turns it off (saves about 15 MB of memory).
 
 If a limit comes back with the same reset time on a different `/64`, the probe
 chat itself is limited (OpenCode can tie a limit to a chat). The guard then
@@ -137,10 +155,12 @@ rotates its probe session instead of burning more addresses.
   then 20, then 30 minutes. The hop result says `error_kind=rate_limited`; the
   guard waits instead of counting failed hops.
 
-Free quota is counted per address block: IPv6 per `/64`, IPv4 per address.
-WARP hands out addresses from a small set of `/64` blocks shared by many users,
-so late in the UTC day every block can already be spent. Rotation cannot help
-then; the quota resets around 01:05 UTC.
+Free quota is counted per address block: IPv6 per `/64`, IPv4 per address. A
+limited address reports when its quota returns (`back_at`), usually about an
+hour later. WARP hands out IPv6 addresses from a small set of `/64` blocks, and
+its IPv4 exit is one address shared by everyone in the region, so rotation
+cannot help when they are all used up, or when OpenCode limits free use
+globally.
 
 ## Model and header sync
 

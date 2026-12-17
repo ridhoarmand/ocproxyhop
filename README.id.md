@@ -112,7 +112,10 @@ Di Portainer: buka stack-nya, klik **Update the stack**, dan nyalakan
 - Kalau WARP mati, OpenCode Free berhenti, bukan pindah ke alamat asli
   servermu. Alamat asli server tidak pernah dipakai untuk OpenCode Free.
 - Alamat baru tidak membantu kalau semua alamat yang dibagikan Cloudflare
-  sudah habis kuotanya hari itu. Limit gratis reset sekitar 08:05 WIB.
+  sudah kena limit, atau kalau OpenCode membatasi pemakaian gratis untuk semua
+  orang sekaligus. Kuota sebuah alamat biasanya kembali sekitar satu jam
+  setelah kena limit; ocproxyhop lalu berhenti sejenak, tidak pindah-pindah
+  sia-sia (`free_limit_global`).
 - Yang diganti hanya alamat. Setelah pindah, kirim ulang pesanmu.
 
 ## Dokumentasi

@@ -97,7 +97,9 @@ Semua ini punya nilai bawaan yang masuk akal; ubah hanya kalau ada alasan.
 | Pengaturan | Bawaan | Arti |
 |---|---|---|
 | `HOP_COOLDOWN_S` | `75` | jeda minimal antar pindah alamat (di luar pencarian) |
-| `HUNT_GAP_S` | `12` | jeda lebih pendek saat mencari, kalau alamat baru ternyata habis |
+| `HUNT_GAP_S` | `5` | jeda lebih pendek saat mencari, kalau alamat baru ternyata habis |
+| `GLOBAL_LIMIT_AFTER` | `5` | sebanyak ini alamat berbeda berturut-turut kena limit (dengan tunggu lama) = hop dijeda sampai reset paling awal; `0` = mati |
+| `HOT_STANDBY` | `true` | identitas WARP berikutnya disiapkan dalam keadaan hidup dan terverifikasi, jadi pindah alamat kurang dari satu detik (+15 MB memori) |
 | `REWALL_S` | `180` | limit dalam waktu ini setelah pindah dihitung sebagai pencarian |
 | `MAX_HUNT_HOPS` | `6` | jumlah pindah per pengecekan sebelum menunggu pengecekan berikutnya |
 | `MAX_FAILED_HOPS` | `15` | pindah yang gagal atau habis berturut-turut sebelum berhenti sejenak |
@@ -118,7 +120,7 @@ Semua ini punya nilai bawaan yang masuk akal; ubah hanya kalau ada alasan.
 | `TRACE_URL` | `https://cloudflare.com/cdn-cgi/trace` | halaman untuk mengecek `warp=on` |
 | `LOG_LEVEL` | `info` | tingkat detail log supervisor |
 | `RESTART_MAX_FAILURES` / `SHUTDOWN_GRACE_S` | `5` / `15` | jumlah restart sebelum menyerah, batas waktu berhenti |
-| `HEALTH_INTERVAL_S` / `HUNT_SETTLE_S` | `30` / `3` | jeda cek kesehatan 9Router, waktu tenang setelah pindah |
+| `HEALTH_INTERVAL_S` / `HUNT_SETTLE_S` | `30` / `1` | jeda cek kesehatan 9Router, waktu tenang setelah pindah |
 | `SPARE_CHECK_S` | `30` | seberapa sering stok cadangan dicek |
 | `STARTUP_SMOKE_MAX_AGE_S` | `900` | hasil uji saat start yang lebih tua dari ini diabaikan |
 | `CONTROL_ENSURE_OK_S` / `CONTROL_ENSURE_BAD_S` | `60` / `10` | jeda cek tunnel WARP saat sehat / terganggu |

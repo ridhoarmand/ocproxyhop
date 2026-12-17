@@ -49,6 +49,7 @@ type Config struct {
 	ShimPort      int
 
 	HopDrain        time.Duration
+	HotStandby      bool
 	SpareIdentities int
 	SpareRefillMin  time.Duration
 	SpareMaxAge     time.Duration
@@ -120,6 +121,7 @@ func ConfigFromEnv() Config {
 		UpstreamProxy:   strings.TrimSpace(os.Getenv("MASQUE_UPSTREAM_PROXY")),
 		ShimPort:        envInt("MASQUE_SHIM_PORT", 18081),
 		HopDrain:        secs(max(0, envInt("HOP_DRAIN_S", 60))),
+		HotStandby:      strings.ToLower(os.Getenv("HOT_STANDBY")) != "false",
 		SpareIdentities: envInt("SPARE_IDENTITIES", 2),
 		SpareRefillMin:  secs(envInt("SPARE_REFILL_MIN_S", 300)),
 		SpareMaxAge:     secs(envInt("SPARE_MAX_AGE_S", 7*86400)),
@@ -282,6 +284,7 @@ func (e *Egress) InitState(health string) (*State, bool) {
 	st.ActiveProvider = "masque"
 	st.Health = health
 	st.Drain = nil // no usque survives a restart
+	st.Standby = nil
 	e.SaveState(st)
 	return st, migrated
 }
@@ -516,7 +519,7 @@ func (e *Egress) startAndWait(timeout time.Duration, slot string) Trace {
 		if !e.Ops.Running(slot) {
 			return Trace{Error: "usque exited during startup"}
 		}
-		e.Sleep(2 * time.Second)
+		e.Sleep(500 * time.Millisecond)
 	}
 	return last
 }
@@ -547,6 +550,8 @@ func (e *Egress) FinishDrain() bool {
 	defer e.mu.Unlock()
 	st := e.LoadState()
 	if e.finishDrain(st, false) {
+		// The freed slot becomes the next hot standby right away.
+		e.prepareStandby(st)
 		e.SaveState(st)
 		return true
 	}
@@ -595,7 +600,11 @@ func (e *Egress) Ensure(force bool) EnsureResult {
 	port := e.SlotPort(slot)
 	e.finishDrain(st, false)
 	idle := OtherSlot(slot)
-	if (st.Drain == nil || st.Drain.Slot != idle) && e.Ops.Running(idle) {
+	standbyIdle := st.Standby != nil && st.Standby.Slot == idle
+	if !standbyIdle {
+		st.Standby = nil
+	}
+	if (st.Drain == nil || st.Drain.Slot != idle) && !standbyIdle && e.Ops.Running(idle) {
 		e.Ops.Stop(idle) // leftover from a crashed hop
 	}
 	e.syncUpstreams(slot)
@@ -610,6 +619,7 @@ func (e *Egress) Ensure(force bool) EnsureResult {
 		}
 		st.Health, st.LastIP, st.RepairFailures, st.LastError = "healthy", current.IP, 0, ""
 		st.ProviderCanon["masque"] = CanonEgress(current.IP)
+		e.prepareStandby(st)
 		e.SaveState(st)
 		return EnsureResult{OK: true, Action: "none", Egress: current}
 	}
@@ -700,6 +710,7 @@ type HopResult struct {
 	ErrorKind        string `json:"error_kind"`
 	Attempts         int    `json:"attempts,omitempty"`
 	UsedSpare        bool   `json:"used_spare"`
+	Standby          bool   `json:"standby,omitempty"`
 	Slot             string `json:"slot,omitempty"`
 	DrainS           int    `json:"drain_s,omitempty"`
 	SwitchMS         int64  `json:"switch_ms,omitempty"`
@@ -756,6 +767,21 @@ func (e *Egress) Hop(req HopRequest, maxTries int, drain time.Duration) HopResul
 	}
 	oldCanon := CanonEgress(oldIP)
 	res.OldIP = oldIP
+	started := time.Now()
+	// Hot standby: the idle slot already runs a verified identity. Re-check
+	// it (a shared address can be spent meanwhile) and switch at once.
+	if sb := st.Standby; sb != nil && sb.Slot == newSlot && e.Ops.Running(newSlot) {
+		st.Standby = nil
+		t := e.Ops.Trace(newPort, 5*time.Second)
+		if t.OK && (t.Warp == "on" || t.Warp == "plus") && t.IP != "" &&
+			(oldCanon == "" || CanonEgress(t.IP) != oldCanon) && !st.IsBurnt(t.IP, now) &&
+			e.Ops.Target(newPort, 8*time.Second) == nil {
+			res.Attempts, res.UsedSpare, res.Standby = 1, true, true
+			if e.publishHop(st, &res, req, oldSlot, newSlot, oldCanon, old64, t, drain, now, started) {
+				return res
+			}
+		}
+	}
 	// The idle slot may still drain the previous hop; that egress is gone
 	// for good now, so free its port.
 	e.Ops.Stop(newSlot)
@@ -763,7 +789,6 @@ func (e *Egress) Hop(req HopRequest, maxTries int, drain time.Duration) HopResul
 		st.Drain = nil
 	}
 
-	started := time.Now()
 	lastErr, errKind := "", ""
 	for attempt := 1; attempt <= maxTries; attempt++ {
 		res.Attempts = attempt
@@ -794,33 +819,11 @@ func (e *Egress) Hop(req HopRequest, maxTries int, drain time.Duration) HopResul
 		burnt := st.IsBurnt(after.IP, now)
 		if after.OK && (after.Warp == "on" || after.Warp == "plus") && targetErr == "" &&
 			after.IP != "" && (oldCanon == "" || newCanon != oldCanon) && !burnt {
-			if err := e.WriteUpstreams(newPort); err != nil {
-				e.Ops.Stop(newSlot)
-				lastErr, errKind = "writing upstreams failed: "+err.Error(), "other"
-				break
+			if e.publishHop(st, &res, req, oldSlot, newSlot, oldCanon, old64, after, drain, now, started) {
+				return res
 			}
-			if oldCanon != "" {
-				st.MarkBurnt(oldCanon, req.BackAt, now)
-			}
-			st.ActiveSlot, st.ActiveProvider, st.Health = newSlot, "masque", "healthy"
-			st.LastIP, st.LastError, st.RepairFailures = after.IP, "", 0
-			st.ProviderCanon["masque"] = newCanon
-			drainS := 0
-			if drain > 0 && e.Ops.Running(oldSlot) {
-				st.Drain = &Drain{Slot: oldSlot, Until: unix(now.Add(drain))}
-				drainS = int(drain.Seconds())
-			} else {
-				e.Ops.Stop(oldSlot)
-				st.Drain = nil
-			}
-			st.bumpEpoch()
-			e.SaveState(st)
-			res.OK = true
-			res.NewIP, res.OldPrefix, res.NewPrefix = after.IP, oldCanon, newCanon
-			res.Slot, res.DrainS = newSlot, drainS
-			res.SwitchMS = time.Since(started).Milliseconds()
-			res.Device64Old, res.Device64New = old64, new64
-			return res
+			lastErr, errKind = res.Error, "other"
+			break
 		}
 		e.Ops.Stop(newSlot)
 		tunnel := after.Error
@@ -848,6 +851,72 @@ func (e *Egress) Hop(req HopRequest, maxTries int, drain time.Duration) HopResul
 	return res
 }
 
+// publishHop switches traffic to the verified new slot. Caller holds mu.
+func (e *Egress) publishHop(st *State, res *HopResult, req HopRequest, oldSlot, newSlot, oldCanon, old64 string,
+	t Trace, drain time.Duration, now time.Time, started time.Time) bool {
+	if err := e.WriteUpstreams(e.SlotPort(newSlot)); err != nil {
+		e.Ops.Stop(newSlot)
+		res.Error = "writing upstreams failed: " + err.Error()
+		return false
+	}
+	newCanon := CanonEgress(t.IP)
+	if oldCanon != "" {
+		st.MarkBurnt(oldCanon, req.BackAt, now)
+	}
+	st.ActiveSlot, st.ActiveProvider, st.Health = newSlot, "masque", "healthy"
+	st.LastIP, st.LastError, st.RepairFailures = t.IP, "", 0
+	st.ProviderCanon["masque"] = newCanon
+	st.Standby = nil
+	drainS := 0
+	if drain > 0 && e.Ops.Running(oldSlot) {
+		st.Drain = &Drain{Slot: oldSlot, Until: unix(now.Add(drain))}
+		drainS = int(drain.Seconds())
+	} else {
+		e.Ops.Stop(oldSlot)
+		st.Drain = nil
+	}
+	st.bumpEpoch()
+	e.SaveState(st)
+	res.OK = true
+	res.NewIP, res.OldPrefix, res.NewPrefix = t.IP, oldCanon, newCanon
+	res.Slot, res.DrainS = newSlot, drainS
+	res.SwitchMS = time.Since(started).Milliseconds()
+	res.Device64Old, res.Device64New = old64, ConfigDevice64(e.SlotConfig(newSlot))
+	res.Error, res.ErrorKind = "", ""
+	return true
+}
+
+// prepareStandby starts the next identity (spares only, never a new
+// registration) on the idle slot and verifies it, so the next hop is a
+// switch. It runs from Ensure under mu and never touches the active slot.
+func (e *Egress) prepareStandby(st *State) {
+	if !e.Cfg.HotStandby || st.Drain != nil {
+		return
+	}
+	idle := OtherSlot(st.ActiveSlot)
+	if st.Standby != nil {
+		if st.Standby.Slot == idle && e.Ops.Running(idle) {
+			return
+		}
+		st.Standby = nil
+	}
+	if e.Ops.Running(idle) {
+		e.Ops.Stop(idle)
+	}
+	active64 := ConfigDevice64(e.SlotConfig(st.ActiveSlot))
+	if !e.TakeSpare(e.SlotConfig(idle), active64) {
+		return
+	}
+	t := e.startAndWait(35*time.Second, idle)
+	now := e.Now()
+	if !t.OK || t.IP == "" || st.IsBurnt(t.IP, now) || CanonEgress(t.IP) == CanonEgress(st.LastIP) {
+		e.Ops.Stop(idle)
+		return
+	}
+	st.Standby = &Standby{Slot: idle, IP: t.IP, Since: unix(now)}
+	logEvent("standby_ready", "slot", idle, "ip", t.IP)
+}
+
 // Status is the /status body.
 type Status struct {
 	OK               bool               `json:"ok"`
@@ -856,6 +925,7 @@ type Status struct {
 	Egress           Trace              `json:"egress"`
 	ActiveSlot       string             `json:"active_slot"`
 	Draining         *string            `json:"draining"`
+	Standby          *string            `json:"standby"`
 	Spares           int                `json:"spares"`
 	RegisterBackoffS int                `json:"register_backoff_s"`
 	Burnt            map[string]float64 `json:"burnt"`
@@ -880,8 +950,13 @@ func (e *Egress) LiveStatus() Status {
 		d := st.Drain.Slot
 		draining = &d
 	}
+	var standby *string
+	if st.Standby != nil {
+		sb := st.Standby.Slot
+		standby = &sb
+	}
 	return Status{OK: t.OK, ActiveProvider: "masque", Health: health, Egress: t,
-		ActiveSlot: slot, Draining: draining, Spares: len(e.SpareFiles()),
+		ActiveSlot: slot, Draining: draining, Standby: standby, Spares: len(e.SpareFiles()),
 		RegisterBackoffS: int(e.RegisterBackoffLeft().Seconds()),
 		Burnt:            st.Burnt, Epoch: st.Epoch}
 }

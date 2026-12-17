@@ -21,6 +21,7 @@ type fakeOps struct {
 	stops    []string
 	stopSeen []string // health in egress-state.json at each Stop
 	trace    Trace
+	byPort   map[int]Trace
 	targetOK bool
 	register func(path string) (string, error)
 	regCalls int
@@ -53,6 +54,9 @@ func (f *fakeOps) Trace(port int, _ time.Duration) Trace {
 			// usque died: make startAndWait stop waiting.
 			f.running[f.slotOf(port)] = false
 		}
+		return t
+	}
+	if t, ok := f.byPort[port]; ok {
 		return t
 	}
 	return f.trace
@@ -513,5 +517,65 @@ func TestHopWaitsForARunningCheck(t *testing.T) {
 	defer e.mu.Unlock()
 	if res := e.Hop(HopRequest{}, 4, time.Minute); res.ErrorKind != "busy" {
 		t.Fatalf("a long-held lock must still report busy: %+v", res)
+	}
+}
+
+func TestHotStandbyMakesTheNextHopASwitch(t *testing.T) {
+	e, f := newTestEgress(t)
+	e.Cfg.HotStandby = true
+	e.InitState("healthy")
+	writeConfig(t, filepath.Join(e.spareDir(), "spare-1.json"), "2606:4700:110:8173::1")
+	f.starts = []Trace{newEgressTrace}
+	if r := e.Ensure(false); !r.OK {
+		t.Fatalf("ensure %+v", r)
+	}
+	st := e.LoadState()
+	if st.Standby == nil || st.Standby.Slot != "b" || !f.running["b"] {
+		t.Fatalf("standby not prepared: %+v", st.Standby)
+	}
+	if e.Ensure(false); !f.running["b"] {
+		t.Fatal("ensure must keep the standby running")
+	}
+	f.byPort = map[int]Trace{40001: newEgressTrace} // the standby still answers
+	f.register = func(string) (string, error) { t.Fatal("standby hop must not register"); return "", nil }
+	res := e.Hop(HopRequest{}, 4, time.Minute)
+	if !res.OK || !res.Standby || res.Slot != "b" {
+		t.Fatalf("hop %+v", res)
+	}
+	if e.LoadState().Standby != nil {
+		t.Fatal("standby must be consumed")
+	}
+}
+
+func TestSpentStandbyFallsBackToColdHop(t *testing.T) {
+	e, f := newTestEgress(t)
+	e.Cfg.HotStandby = true
+	writeConfig(t, filepath.Join(e.spareDir(), "spare-1.json"), "2606:4700:110:8173::1")
+	f.starts = []Trace{newEgressTrace}
+	e.Ensure(false)
+	st := e.LoadState()
+	st.MarkBurnt("2606:4700:110:8173::9", 0, t0) // standby address got spent meanwhile
+	e.SaveState(st)
+	f.byPort = map[int]Trace{40001: newEgressTrace}
+	f.register = registerAs(t, "2606:4700:110:9000::1")
+	f.starts = []Trace{{OK: true, IP: "2606:4700:110:9000::9", Warp: "on"}}
+	res := e.Hop(HopRequest{}, 4, time.Minute)
+	if !res.OK || res.Standby || res.NewPrefix != "2606:4700:110:9000::" {
+		t.Fatalf("hop %+v", res)
+	}
+}
+
+func TestNoStandbyWhenDisabledOrNoSpare(t *testing.T) {
+	e, f := newTestEgress(t)
+	e.Cfg.HotStandby = true
+	e.Ensure(false) // no spare: never registers for a standby
+	if f.regCalls != 0 || e.LoadState().Standby != nil {
+		t.Fatal("standby must only use spares")
+	}
+	e.Cfg.HotStandby = false
+	writeConfig(t, filepath.Join(e.spareDir(), "spare-1.json"), "2606:4700:110:8173::1")
+	e.Ensure(false)
+	if e.LoadState().Standby != nil || f.running["b"] {
+		t.Fatal("disabled standby started")
 	}
 }

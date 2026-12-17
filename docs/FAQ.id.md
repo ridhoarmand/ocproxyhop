@@ -13,12 +13,23 @@ memakai koneksi normal 9Router.
 
 **Kenapa sore atau malam saya tetap kena "free usage limit" padahal sudah
 berkali-kali pindah alamat?**
-OpenCode menghitung pemakaian gratis per blok alamat (IPv6 `/64`). Cloudflare
-WARP membagikan alamat dari sedikit blok yang dipakai banyak orang. Menjelang
-sore UTC blok-blok itu sering sudah habis semua, jadi setiap alamat baru juga
-sudah terpakai. Log lalu menampilkan banyak baris `hop_result` diikuti
-`spent_pause`. Tidak ada yang rusak: kuota reset sekitar 01:05 UTC (08:05 WIB).
-Pagi hari (UTC) biasanya beres setelah satu atau dua kali pindah.
+Ada dua penyebab, dan pindah alamat tidak menolong keduanya:
+
+1. **Semua alamat WARP sudah terpakai.** OpenCode menghitung pemakaian gratis
+   per blok alamat (IPv6 `/64`). Cloudflare WARP membagikan alamat dari sedikit
+   blok yang dipakai banyak orang, jadi di jam sibuk setiap alamat baru sudah
+   kena limit.
+2. **OpenCode membatasi pemakaian gratis untuk semua orang.** Pada waktu
+   tertentu semua alamat kena limit, bahkan alamat yang belum pernah memakai
+   OpenCode (diuji 17 Des 2026: IPv6 WARP, IPv4 WARP, exit Tor di beberapa
+   negara, dan IP server yang masih baru semuanya ditolak, untuk semua model
+   gratis).
+
+Kuota setiap alamat yang kena limit kembali sekitar satu jam kemudian (waktu
+`back_at` di log). Kalau beberapa alamat baru berturut-turut kena limit dengan
+waktu tunggu yang lama, ocproxyhop mencatat `free_limit_global` dan berhenti
+sampai alamat paling awal pulih, bukan menghabiskan identitas WARP. Tidak ada
+yang rusak; ia mencoba lagi sendiri.
 
 **Kenapa setelah pindah alamat saya harus kirim ulang pesan?**
 ocproxyhop hanya mengganti alamat. Request yang kena limit sudah telanjur
@@ -29,9 +40,8 @@ OpenCode bisa mengikat limit ke satu chat. Buka chat baru atau pilih model
 gratis lain.
 
 **Berapa memori yang dipakai?**
-Sekitar 25 MB untuk seluruh container, ditambah sekitar 15 MB per tunnel WARP
-saat dua tunnel jalan sebentar ketika pindah alamat. File compose membatasinya
-di 512 MB.
+Sekitar 35 MB untuk seluruh container, termasuk tunnel hot standby (sekitar
+20 MB dengan `HOT_STANDBY=false`). File compose membatasinya di 512 MB.
 
 **Apakah bisa jalan di ARM, misalnya server Ampere di Oracle Cloud?**
 Bisa. Image diterbitkan untuk `linux/amd64` dan `linux/arm64`.
