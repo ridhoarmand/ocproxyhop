@@ -1,0 +1,146 @@
+# Operasi sehari-hari
+
+[English](OPERATIONS.md)
+
+Pekerjaan rutin: cek status, membaca log, update, dan pindah ke server lain.
+
+## Cek status
+
+```bash
+docker exec ocproxyhop sh -c 'curl -s -H "Authorization: Bearer $(cat /var/lib/ocproxyhop/hop-token)" http://127.0.0.1:18080/status'
+```
+
+| Field | Arti |
+|---|---|
+| `health` | `healthy` kalau alamat WARP sekarang menjawab, selain itu `degraded` |
+| `egress.ip`, `egress.warp` | alamat sekarang dan `warp=on` |
+| `active_slot` | slot usque yang sedang melayani trafik (`a` atau `b`) |
+| `draining` | slot sebelumnya yang masih menyelesaikan koneksi lama, atau `null` |
+| `spares` | identitas WARP yang siap untuk pindah berikutnya |
+| `register_backoff_s` | sisa detik jeda pendaftaran dari Cloudflare (0 = tidak ada) |
+| `burnt` | blok alamat yang diketahui habis hari ini, beserta waktu resetnya |
+| `epoch` | jumlah pergantian alamat sejauh ini |
+
+Healthcheck container (`docker ps` menampilkan `healthy`) mencakup supervisor
+dan egress.
+
+## Pindah alamat sekarang
+
+```bash
+docker exec ocproxyhop sh -c 'curl -s -X POST -H "Authorization: Bearer $(cat /var/lib/ocproxyhop/hop-token)" http://127.0.0.1:18080/hop'
+```
+
+Jawabannya berisi `ok`, IP baru, slot, `switch_ms`, dan apakah cadangan
+dipakai. Trafik tetap mengalir selama pindah.
+
+## Membaca log
+
+`docker logs ocproxyhop` mencetak satu baris JSON per event. Yang perlu
+dikenal:
+
+| Event | Arti |
+|---|---|
+| `guard_start`, `control_start` | guard / egress mulai berjalan |
+| `autosetup ready` | pool dan pemasangan di 9Router sudah siap |
+| `probe_ok` | request uji berhasil; alamat ini baik |
+| `probe` dengan `classification` | request uji tidak berhasil; kelasnya menjelaskan alasannya |
+| `limit_detected` | alamat sekarang kena limit gratis |
+| `logs_user_error_detected`, `user_wall_reroll` | user dapat error di 9Router; pindah alamat dulu |
+| `startup_smoke_limit`, `startup_smoke_reroll` | alamat sudah habis saat start; pindah alamat |
+| `hop`, `hop_result` | pergantian alamat dan hasilnya (`ok`, `error_kind`, `switch_ms`, `used_spare`) |
+| `hop_wait_cooldown` | alamat baru juga habis; tunggu beberapa detik lalu coba lagi |
+| `hop_skipped` | pergantian belum diizinkan saat ini; `reason` menjelaskan alasannya |
+| `spent_pause` | banyak alamat habis berturut-turut; berhenti sejenak sebelum mencoba lagi |
+| `wait_for_back` | kuota alamat ini sebentar lagi kembali; menunggu, bukan pindah |
+| `probe_session_bound` | chat uji itu sendiri yang kena limit; pakai chat uji baru |
+| `probe_budget_exhausted` | jatah request uji rutin hari ini habis (pindah alamat tetap jalan) |
+| `spare_added`, `spare_failed`, `spare_backoff` | identitas WARP cadangan sedang disiapkan |
+| `egress_health`, `egress_repaired` | tunnel WARP jadi sehat/terganggu, atau baru diperbaiki |
+| `watchdog_ok` | pool di 9Router sudah benar |
+| `watchdog_repaired`, `watchdog_pool_*`, `watchdog_binding_fixed` | pool sempat salah dan sudah diperbaiki |
+| `watchdog_degraded` | pool tidak bisa dicek (sering karena masalah login) |
+| `logs_poll_login_failed` | login ke dashboard 9Router gagal; akan dicoba lagi nanti |
+| `alert_sent`, `alert_failed` | notifikasi Telegram terkirim / gagal terkirim |
+
+Masalah dan solusinya: [TROUBLESHOOTING.id.md](TROUBLESHOOTING.id.md).
+
+## Update
+
+Image diterbitkan ke `ghcr.io/ridhoarmand/ocproxyhop-proxy` untuk setiap
+perubahan di `main`, dengan tag `latest` dan `sha-<commit>`.
+
+Docker Compose:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+Portainer: buka stack-nya, klik **Update the stack**, dan nyalakan
+**Re-pull image**.
+
+Identitas WARP, daftar alamat yang habis, dan semua state ada di volume
+`ocproxyhop-state` dan tetap aman saat update.
+
+## Rollback
+
+Kunci image ke build sebelumnya lalu deploy lagi:
+
+```yaml
+    image: ghcr.io/ridhoarmand/ocproxyhop-proxy:sha-757bdc8
+```
+
+Daftar commit di GitHub menunjukkan tag `sha-` mana untuk perubahan mana.
+Kembalikan ke `:latest` setelah masalahnya beres.
+
+## PR update usque
+
+`usque` (client WARP di dalam image) dikunci ke satu versi dan checksum.
+Workflow `usque-bump` mengecek rilis baru setiap hari. Kalau ada, workflow ini:
+
+1. menulis versi baru dan SHA-256 amd64/arm64 dari `checksums.txt` rilis ke
+   `proxy-image/Dockerfile`,
+2. membuka pull request di branch `bot/usque-<versi>` (judul diawali
+   `[MAJOR]` untuk versi mayor baru),
+3. menjalankan test dan smoke check di branch itu.
+
+Tidak ada yang di-merge otomatis. Cara mengeceknya:
+
+1. Buka pull request dan catatan rilis yang ditautkan.
+2. Kalau pull request menampilkan `action_required`, setujui run workflow yang
+   menunggu (bot dihitung sebagai kontributor pertama kali), atau cek run
+   `workflow_dispatch` untuk commit yang sama di tab **Actions**.
+3. Job **smoke** harus lulus: job ini mengecek bahwa flag `usque` yang dipakai
+   ocproxyhop masih ada dan, sebagai informasi, bahwa koneksi WARP sungguhan
+   berhasil.
+4. Untuk update `[MAJOR]`, cek juga bahwa identitas lama masih terbaca: config
+   yang didaftarkan dengan versi lama harus tetap tersambung dengan versi baru.
+5. Merge. Image akan di-build dan diterbitkan; lalu update stack-nya.
+
+## Backup atau pindah ke server lain
+
+Backup volume-nya (identitas WARP dan state):
+
+```bash
+docker run --rm -v ocproxyhop_ocproxyhop-state:/data -v "$PWD":/backup alpine \
+  tar czf /backup/ocproxyhop-state.tgz -C /data .
+```
+
+Nama volume-nya `<project>_ocproxyhop-state`; `docker volume ls` akan
+menampilkannya. Di server baru, buat stack-nya sekali, hentikan, pulihkan,
+lalu jalankan:
+
+```bash
+docker run --rm -v ocproxyhop_ocproxyhop-state:/data -v "$PWD":/backup alpine \
+  sh -c 'tar xzf /backup/ocproxyhop-state.tgz -C /data && chown -R 10001:10001 /data'
+```
+
+Backup itu berisi kredensial (identitas WARP, password proxy): simpan secara
+pribadi. Memindahkan volume tidak wajib; volume baru cukup mendaftarkan
+identitas baru. Image ini juga jalan di server ARM (`linux/arm64`).
+
+## Pindah dari nama image lama
+
+Proyek ini dulu menerbitkan `ghcr.io/armandho-dev/ocproxyhop-proxy`. Ganti
+baris `image:` menjadi `ghcr.io/ridhoarmand/ocproxyhop-proxy:latest` lalu
+update stack-nya. Pakai volume yang sama: versi baru membaca state lama dan
+memindahkan identitas tunggal yang lama ke slot a dengan sendirinya.

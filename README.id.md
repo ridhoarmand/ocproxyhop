@@ -9,6 +9,8 @@ batasnya habis, ocproxyhop memberi OpenCode alamat baru (lewat Cloudflare
 WARP) dalam hitungan detik, jadi kamu bisa lanjut. Provider AI lain di
 9Router tidak ikut diubah.
 
+![Cara kerja ocproxyhop](docs/img/how-it-works.id.svg)
+
 > Mengganti alamat untuk mengakali limit gratis bisa melanggar Ketentuan
 > Layanan OpenCode. Gunakan dengan risiko sendiri.
 
@@ -94,8 +96,7 @@ Semua pilihan lain: [docs/CONFIGURATION.id.md](docs/CONFIGURATION.id.md).
 | Masih "free usage limit" tepat setelah pindah alamat | Kirim ulang pesannya. Kalau chat itu tetap macet, buka chat baru atau pilih model gratis lain |
 | Log menyebut `warp=off` | Tambahkan `MASQUE_HTTP2: "1"` di bawah `environment:` |
 
-Bantuan lain: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) (bahasa
-Inggris).
+Bantuan lain: [docs/TROUBLESHOOTING.id.md](docs/TROUBLESHOOTING.id.md) dan [docs/FAQ.id.md](docs/FAQ.id.md).
 
 ## Update
 
@@ -114,10 +115,19 @@ Di Portainer: buka stack-nya, klik **Update the stack**, dan nyalakan
   sudah habis kuotanya hari itu. Limit gratis reset sekitar 08:05 WIB.
 - Yang diganti hanya alamat. Setelah pindah, kirim ulang pesanmu.
 
-## Untuk developer
+## Dokumentasi
 
-Cara kerja di dalamnya: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (bahasa
-Inggris).
+| Dokumen | Isinya |
+|---|---|
+| [Pengaturan](docs/CONFIGURATION.id.md) | semua pengaturan, dengan bahasa sederhana |
+| [Operasi](docs/OPERATIONS.id.md) | status, membaca log, update, rollback, backup |
+| [Mengatasi masalah](docs/TROUBLESHOOTING.id.md) | baris log dan cara menanganinya |
+| [Tanya jawab](docs/FAQ.id.md) | pertanyaan umum, termasuk "kenapa malam tetap kena limit?" |
+| [Arsitektur](docs/ARCHITECTURE.id.md) | cara kerja di dalamnya, dengan diagram |
+
+Semua dokumen juga tersedia dalam bahasa Inggris (tanpa `.id`).
+
+## Untuk developer
 
 ```bash
 go vet ./... && go test ./...

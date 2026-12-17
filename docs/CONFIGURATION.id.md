@@ -69,9 +69,65 @@ bergabung ke network-nya. Kalau tidak mau:
 
 ## Jarang diperlukan
 
-`AUTOSETUP_ENABLED`, `NINE_ROUTER_API_KEY`, `PROXY_URL`, `PROXY_HOST`,
-`PROXY_USER`, `PROXY_PASS`, `HOP_TOKEN`, `FRONT_GRACE_S`,
-`OPENCODE_SYNC_ENABLED`, `OPENCODE_SYNC_INTERVAL_S`, `USER_WALL_DETECTION`,
-`USER_WALL_MIN_GAP_S`, `USER_WALL_RECENT_S`, `LOGS_POLL_ENABLED`,
-`WATCHDOG_ENABLED`, `MASQUE_INSECURE`. Penjelasannya ada di
-[ARCHITECTURE.md](ARCHITECTURE.md) (bahasa Inggris).
+Semua ini punya nilai bawaan yang masuk akal; ubah hanya kalau ada alasan.
+
+**9Router dan setup**
+
+| Pengaturan | Bawaan | Arti |
+|---|---|---|
+| `AUTOSETUP_ENABLED` | `true` | `false` = buat pool di 9Router sendiri (lalu isi `NINE_ROUTER_API_KEY`) |
+| `NINE_ROUTER_API_KEY` | kosong | API key 9Router untuk request uji guard di mode manual |
+| `ROUTER_CONTAINER` / `ROUTER_PORT` | `9router` / `20128` | tempat autosetup mencari 9Router |
+| `POOL_NAME` | `ocproxyhop` | nama proxy pool di 9Router |
+| `GUARD_KEY_NAME` | `ocproxyhop` | nama API key yang dibuat autosetup |
+| `PROXY_URL`, `PROXY_HOST` | kosong | alamat pool kalau discovery memilih yang salah |
+| `PROXY_USER` / `PROXY_PASS` | `ocproxyhop` / dibuat otomatis | login front proxy (password disimpan di volume) |
+| `HOP_TOKEN` | dibuat otomatis | token untuk API kontrol internal |
+| `PROXY_ALIAS` / `PROXY_PORT` | `ocproxyhop` / `1080` | alias network dan port yang dipakai 9Router untuk menjangkau proxy |
+| `HOST_IP` | kosong | alamat host yang ditawarkan ke 9Router kalau discovery tidak menemukan network bersama |
+| `AUTOSETUP_HEALTH_TIMEOUT_S` / `AUTOSETUP_SMOKE_TIMEOUT_S` | `120` / `120` | lama autosetup menunggu 9Router dan request ujinya |
+| `AUTOSETUP_RETRY_S` | `60` | jeda sebelum autosetup mencoba lagi |
+| `SKIP_SMOKE` | `false` | lewati request uji ujung-ke-ujung dari autosetup |
+| `OPENCODE_SYNC_ENABLED` / `OPENCODE_SYNC_INTERVAL_S` | `true` / `21600` | jaga daftar model gratis di 9Router tetap terbaru |
+| `USER_WALL_DETECTION` | `true` | nyalakan log request 9Router supaya error user terlihat |
+| `LOGS_POLL_ENABLED`, `WATCHDOG_ENABLED` | `true` | pembaca log request dan watchdog pool |
+
+**Pindah alamat dan pencarian**
+
+| Pengaturan | Bawaan | Arti |
+|---|---|---|
+| `HOP_COOLDOWN_S` | `75` | jeda minimal antar pindah alamat (di luar pencarian) |
+| `HUNT_GAP_S` | `12` | jeda lebih pendek saat mencari, kalau alamat baru ternyata habis |
+| `REWALL_S` | `180` | limit dalam waktu ini setelah pindah dihitung sebagai pencarian |
+| `MAX_HUNT_HOPS` | `6` | jumlah pindah per pengecekan sebelum menunggu pengecekan berikutnya |
+| `MAX_FAILED_HOPS` | `15` | pindah yang gagal atau habis berturut-turut sebelum berhenti sejenak |
+| `HOP_BACKOFF_S` | `180` | jeda setelah pindah gagal, dan setelah `MAX_FAILED_HOPS` alamat habis |
+| `WAIT_FOR_BACK_S` | `150` | tunggu saja (tidak pindah) kalau kuota kembali secepat ini |
+| `REPROBE_AFTER_HOP_S` | `15` | cek alamat baru secepat ini setelah pindah |
+| `USER_WALL_MIN_GAP_S` / `USER_WALL_RECENT_S` | `12` / `120` | gabungkan error user yang berulang / abaikan yang lebih lama |
+| `HOP_TIMEOUT_S` | `480` | lama guard menunggu satu kali pindah |
+| `SPARE_MAX_AGE_S` | `604800` | buang identitas cadangan yang lebih tua dari ini (7 hari) |
+| `FRONT_GRACE_S` | `45` | tahan koneksi baru selama perbaikan sebelum menjawab 502 |
+
+**Proses dan jaringan**
+
+| Pengaturan | Bawaan | Arti |
+|---|---|---|
+| `MASQUE_INSECURE` | kosong | `1` = lewati certificate pinning WARP (hanya di jaringan tepercaya) |
+| `MASQUE_SOCKS_PORT` / `MASQUE_SOCKS_PORT_ALT` | `40000` / `40001` | port internal dua slot WARP |
+| `TRACE_URL` | `https://cloudflare.com/cdn-cgi/trace` | halaman untuk mengecek `warp=on` |
+| `LOG_LEVEL` | `info` | tingkat detail log supervisor |
+| `RESTART_MAX_FAILURES` / `SHUTDOWN_GRACE_S` | `5` / `15` | jumlah restart sebelum menyerah, batas waktu berhenti |
+| `HEALTH_INTERVAL_S` / `HUNT_SETTLE_S` | `30` / `3` | jeda cek kesehatan 9Router, waktu tenang setelah pindah |
+| `SPARE_CHECK_S` | `30` | seberapa sering stok cadangan dicek |
+| `STARTUP_SMOKE_MAX_AGE_S` | `900` | hasil uji saat start yang lebih tua dari ini diabaikan |
+| `CONTROL_ENSURE_OK_S` / `CONTROL_ENSURE_BAD_S` | `60` / `10` | jeda cek tunnel WARP saat sehat / terganggu |
+| `MASQUE_SHIM_PORT` | `18081` | port internal shim yang dipakai bersama `MASQUE_UPSTREAM_PROXY` |
+| `DOCKER_HOST` | `unix:///var/run/docker.sock` | API Docker untuk discovery |
+| `INITIAL_PASSWORD`, `WARP_PROXY_USER`, `WARP_PROXY_PASS` | — | nama lama untuk `ROUTER_PASSWORD`, `PROXY_USER`, `PROXY_PASS` |
+| `ALLOW_NO_HOP_TOKEN` | kosong | khusus pengembangan: jalankan API kontrol tanpa token |
+
+Path, port internal, dan nama file (`OC_*`, `WARP_STATE_DIR`, `*_FILE`,
+`CONTROL_*`, `FRONT_PROXY_*`, `HOP_URL`, `EXPECTED_PROXY_URL`, `USQUE_BIN`) diatur oleh
+image dan supervisor; biarkan saja. Cara semua bagian bekerja sama:
+[ARCHITECTURE.id.md](ARCHITECTURE.id.md).
