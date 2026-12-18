@@ -106,6 +106,9 @@ Semua ini punya nilai bawaan yang masuk akal; ubah hanya kalau ada alasan.
 | `HUNT_GAP_S` | `5` | jeda lebih pendek saat mencari, kalau alamat baru ternyata habis |
 | `GLOBAL_LIMIT_AFTER` | `5` | sebanyak ini alamat berbeda berturut-turut kena limit (dengan tunggu lama) = hop dijeda sampai reset paling awal; `0` = mati |
 | `HOT_STANDBY` | `true` | identitas WARP berikutnya disiapkan dalam keadaan hidup dan terverifikasi, jadi pindah alamat kurang dari satu detik (+15 MB memori) |
+| `RECONNECT_TRIES` | `6` | saat pindah, identitas di slot menganggur disambung ulang sampai sekian kali dulu (tiap sambungan dapat `/64` baru, sekitar 6 detik) sebelum memakai cadangan atau identitas baru; `0` = selalu identitas baru |
+| `STANDBY_TRIES` | `4` | jumlah sambung ulang per pengecekan saat hot standby mencari alamat yang segar dan diutamakan |
+| `AVOID_PREFIXES` | `2a09:bac1:` | awalan alamat (dipisah koma) yang dilewati selama masih ada percobaan lain (kumpulan kecil WARP yang dipakai bersama); kosong = tidak ada |
 | `REWALL_S` | `180` | limit dalam waktu ini setelah pindah dihitung sebagai pencarian |
 | `MAX_HUNT_HOPS` | `6` | jumlah pindah per pengecekan sebelum menunggu pengecekan berikutnya |
 | `MAX_FAILED_HOPS` | `15` | pindah yang gagal atau habis berturut-turut sebelum berhenti sejenak |

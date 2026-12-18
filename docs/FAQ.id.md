@@ -71,10 +71,13 @@ Bisa juga tanpa socket; lihat
 [CONFIGURATION.id.md](CONFIGURATION.id.md#tanpa-socket-docker).
 
 **Apakah ia mendaftarkan banyak akun WARP?**
-Ia mendaftarkan identitas WARP baru (perangkat gratis tanpa akun) untuk setiap
-pindah alamat dan menyiapkan dua cadangan. Cloudflare membatasi seberapa cepat
-satu server boleh mendaftar; kalau itu terjadi, ocproxyhop menjeda pendaftaran
-dan memakai cadangan.
+Tidak. Masing-masing dari dua tunnel-nya menyimpan satu identitas WARP
+(perangkat gratis tanpa akun), dan pindah alamat cukup dengan menyambungnya
+ulang: WARP memberi blok alamat yang berbeda hampir di setiap sambungan.
+Identitas baru hanya didaftarkan kalau ada yang rusak, dan dua cadangan
+disiapkan untuk itu. Cloudflare membatasi seberapa cepat satu server boleh
+mendaftar; kalau itu terjadi, ocproxyhop menjeda pendaftaran dan memakai
+cadangan.
 
 **Bagaimana update client WARP datang?**
 Sebagai pull request dari bot yang dicek dan di-merge oleh seseorang. Lihat

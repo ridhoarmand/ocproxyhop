@@ -53,6 +53,17 @@ type Config struct {
 	SpareIdentities int
 	SpareRefillMin  time.Duration
 	SpareMaxAge     time.Duration
+	// ReconnectTries is how many times a hop restarts the idle slot's own
+	// identity before it takes a new one: WARP hands out another /64 on
+	// almost every reconnect, so most hops need no registration at all.
+	ReconnectTries int
+	// StandbyTries bounds the reconnects per check while the hot standby
+	// looks for a fresh, preferred address.
+	StandbyTries int
+	// AvoidPrefixes are address prefixes passed over while another candidate
+	// can still be tried (WARP's 2a09:bac1:... pool is four /64s shared by
+	// everyone and is nearly always limited).
+	AvoidPrefixes []string
 
 	ControlHost    string
 	ControlPort    int
@@ -96,6 +107,27 @@ func envBool(name string) bool {
 
 func secs(n int) time.Duration { return time.Duration(n) * time.Second }
 
+func splitList(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Avoided reports whether ip is in one of the AvoidPrefixes.
+func (e *Egress) Avoided(ip string) bool {
+	ip = strings.ToLower(ip)
+	for _, p := range e.Cfg.AvoidPrefixes {
+		if strings.HasPrefix(ip, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // ConfigFromEnv reads the same variables the Python egress used.
 func ConfigFromEnv() Config {
 	dir := os.Getenv("WARP_STATE_DIR")
@@ -125,6 +157,9 @@ func ConfigFromEnv() Config {
 		SpareIdentities: envInt("SPARE_IDENTITIES", 2),
 		SpareRefillMin:  secs(envInt("SPARE_REFILL_MIN_S", 300)),
 		SpareMaxAge:     secs(envInt("SPARE_MAX_AGE_S", 7*86400)),
+		ReconnectTries:  max(0, envInt("RECONNECT_TRIES", 6)),
+		StandbyTries:    max(1, envInt("STANDBY_TRIES", 4)),
+		AvoidPrefixes:   splitList(envStr("AVOID_PREFIXES", "2a09:bac1:")),
 		ControlHost:     envStr("CONTROL_HOST", "127.0.0.1"),
 		ControlPort:     envInt("CONTROL_PORT", 18080),
 		HopToken:        os.Getenv("HOP_TOKEN"),
@@ -710,6 +745,8 @@ type HopResult struct {
 	ErrorKind        string `json:"error_kind"`
 	Attempts         int    `json:"attempts,omitempty"`
 	UsedSpare        bool   `json:"used_spare"`
+	Reconnects       int    `json:"reconnects,omitempty"`
+	Registered       bool   `json:"registered,omitempty"`
 	Standby          bool   `json:"standby,omitempty"`
 	Slot             string `json:"slot,omitempty"`
 	DrainS           int    `json:"drain_s,omitempty"`
@@ -776,7 +813,7 @@ func (e *Egress) Hop(req HopRequest, maxTries int, drain time.Duration) HopResul
 		if t.OK && (t.Warp == "on" || t.Warp == "plus") && t.IP != "" &&
 			(oldCanon == "" || CanonEgress(t.IP) != oldCanon) && !st.IsBurnt(t.IP, now) &&
 			e.Ops.Target(newPort, 8*time.Second) == nil {
-			res.Attempts, res.UsedSpare, res.Standby = 1, true, true
+			res.Attempts, res.Standby = 1, true
 			if e.publishHop(st, &res, req, oldSlot, newSlot, oldCanon, old64, t, drain, now, started) {
 				return res
 			}
@@ -789,24 +826,46 @@ func (e *Egress) Hop(req HopRequest, maxTries int, drain time.Duration) HopResul
 		st.Drain = nil
 	}
 
+	// Reconnect the idle slot's own identity first (a new /64 almost every
+	// time, no registration). Only a missing or broken identity is replaced
+	// by a spare or a registration, and that new one is then reconnected too.
 	lastErr, errKind := "", ""
-	for attempt := 1; attempt <= maxTries; attempt++ {
+	newCfg := e.SlotConfig(newSlot)
+	canReuse := false
+	if d := ConfigDevice64(newCfg); d != "" && d != old64 {
+		canReuse = true
+	}
+	reconnLeft, identLeft := e.Cfg.ReconnectTries, maxTries
+	for attempt := 1; ; attempt++ {
+		reuse := canReuse && reconnLeft > 0
+		if !reuse && identLeft == 0 {
+			break
+		}
 		res.Attempts = attempt
-		newCfg := e.SlotConfig(newSlot)
-		source, kind, errText := e.obtainIdentity(newCfg, old64)
-		if source == "" {
-			lastErr, errKind = errText, kind
-			if kind == "rate_limited" {
-				break
+		if reuse {
+			reconnLeft--
+			res.Reconnects++
+		} else {
+			identLeft--
+			source, kind, errText := e.obtainIdentity(newCfg, old64)
+			if source == "" {
+				lastErr, errKind = errText, kind
+				if kind == "rate_limited" {
+					break
+				}
+				continue
 			}
-			continue
+			res.UsedSpare = res.UsedSpare || source == "spare"
+			res.Registered = res.Registered || source == "register"
+			new64 := ConfigDevice64(newCfg)
+			if new64 != "" && old64 != "" && new64 == old64 && identLeft > 0 {
+				lastErr, errKind = fmt.Sprintf("same device /64 (%s); trying another identity", new64), "same_64"
+				canReuse = false
+				continue
+			}
+			canReuse = true
 		}
-		res.UsedSpare = res.UsedSpare || source == "spare"
-		new64 := ConfigDevice64(newCfg)
-		if new64 != "" && old64 != "" && new64 == old64 && attempt < maxTries {
-			lastErr, errKind = fmt.Sprintf("same device /64 (%s); trying another identity", new64), "same_64"
-			continue
-		}
+		lastTry := identLeft == 0 && (reconnLeft == 0 || !canReuse)
 		after := e.startAndWait(35*time.Second, newSlot)
 		newCanon := CanonEgress(after.IP)
 		targetErr := "tunnel not up"
@@ -817,8 +876,9 @@ func (e *Egress) Hop(req HopRequest, maxTries int, drain time.Duration) HopResul
 			}
 		}
 		burnt := st.IsBurnt(after.IP, now)
+		avoided := e.Avoided(after.IP) && !lastTry
 		if after.OK && (after.Warp == "on" || after.Warp == "plus") && targetErr == "" &&
-			after.IP != "" && (oldCanon == "" || newCanon != oldCanon) && !burnt {
+			after.IP != "" && (oldCanon == "" || newCanon != oldCanon) && !burnt && !avoided {
 			if e.publishHop(st, &res, req, oldSlot, newSlot, oldCanon, old64, after, drain, now, started) {
 				return res
 			}
@@ -826,6 +886,9 @@ func (e *Egress) Hop(req HopRequest, maxTries int, drain time.Duration) HopResul
 			break
 		}
 		e.Ops.Stop(newSlot)
+		if !after.OK {
+			canReuse = false // this identity does not come up: take another
+		}
 		tunnel := after.Error
 		if tunnel == "" {
 			tunnel = "ok"
@@ -834,8 +897,20 @@ func (e *Egress) Hop(req HopRequest, maxTries int, drain time.Duration) HopResul
 		if target == "" {
 			target = "ok"
 		}
-		lastErr = fmt.Sprintf("new egress did not pass verification (warp=%q ip=%q tunnel=%s target=%s burnt=%t)",
-			after.Warp, after.IP, tunnel, target, burnt)
+		lastErr = fmt.Sprintf("new egress did not pass verification (warp=%q ip=%q tunnel=%s target=%s burnt=%t avoided=%t)",
+			after.Warp, after.IP, tunnel, target, burnt, avoided)
+		why := "verify"
+		switch {
+		case !after.OK || targetErr != "":
+			why = "not_up"
+		case burnt:
+			why = "spent"
+		case avoided:
+			why = "avoided"
+		case after.IP != "" && newCanon == oldCanon:
+			why = "same_block"
+		}
+		logEvent("hop_candidate_rejected", "ip", after.IP, "why", why, "reconnect", reuse, "attempt", attempt)
 		errKind = "verify"
 	}
 	if lastErr == "" {
@@ -886,16 +961,20 @@ func (e *Egress) publishHop(st *State, res *HopResult, req HopRequest, oldSlot, 
 	return true
 }
 
-// prepareStandby starts the next identity (spares only, never a new
-// registration) on the idle slot and verifies it, so the next hop is a
-// switch. It runs from Ensure under mu and never touches the active slot.
+// prepareStandby gets the idle slot ready for the next hop and verifies it,
+// so the hop is a switch. It reconnects the idle slot's own identity (or a
+// spare, never a new registration) until the address is fresh, not avoided
+// and not the active one, up to StandbyTries per call. It runs from Ensure
+// under mu and never touches the active slot.
 func (e *Egress) prepareStandby(st *State) {
 	if !e.Cfg.HotStandby || st.Drain != nil {
 		return
 	}
 	idle := OtherSlot(st.ActiveSlot)
-	if st.Standby != nil {
-		if st.Standby.Slot == idle && e.Ops.Running(idle) {
+	now := e.Now()
+	if sb := st.Standby; sb != nil {
+		// Keep a running standby unless its address got spent meanwhile.
+		if sb.Slot == idle && e.Ops.Running(idle) && !st.IsBurnt(sb.IP, now) {
 			return
 		}
 		st.Standby = nil
@@ -904,17 +983,28 @@ func (e *Egress) prepareStandby(st *State) {
 		e.Ops.Stop(idle)
 	}
 	active64 := ConfigDevice64(e.SlotConfig(st.ActiveSlot))
-	if !e.TakeSpare(e.SlotConfig(idle), active64) {
-		return
+	cfg := e.SlotConfig(idle)
+	if d := ConfigDevice64(cfg); d == "" || d == active64 {
+		if !e.TakeSpare(cfg, active64) {
+			return
+		}
 	}
-	t := e.startAndWait(35*time.Second, idle)
-	now := e.Now()
-	if !t.OK || t.IP == "" || st.IsBurnt(t.IP, now) || CanonEgress(t.IP) == CanonEgress(st.LastIP) {
+	activeCanon := CanonEgress(st.LastIP)
+	for i := 0; i < max(1, e.Cfg.StandbyTries); i++ {
+		t := e.startAndWait(35*time.Second, idle)
+		now = e.Now()
+		if !t.OK {
+			e.Ops.Stop(idle)
+			return // broken identity: the next hop replaces it
+		}
+		if t.IP != "" && !st.IsBurnt(t.IP, now) && CanonEgress(t.IP) != activeCanon && !e.Avoided(t.IP) {
+			st.Standby = &Standby{Slot: idle, IP: t.IP, Since: unix(now)}
+			logEvent("standby_ready", "slot", idle, "ip", t.IP, "tries", i+1)
+			return
+		}
+		logEvent("standby_candidate_rejected", "ip", t.IP, "try", i+1)
 		e.Ops.Stop(idle)
-		return
 	}
-	st.Standby = &Standby{Slot: idle, IP: t.IP, Since: unix(now)}
-	logEvent("standby_ready", "slot", idle, "ip", t.IP)
 }
 
 // Status is the /status body.

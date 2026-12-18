@@ -590,7 +590,7 @@ func TestHistoryAndReport(t *testing.T) {
 	var buf strings.Builder
 	WriteReport(&buf, recs, time.FixedZone("WIB", 7*3600), h.now)
 	out := buf.String()
-	for _, want := range []string{"total 2", "Address blocks", "seen 2", "worked at least once 1", "By hour (UTC / WIB)"} {
+	for _, want := range []string{"total 2", "Address blocks", "seen 2", "worked at least once 1", "By hour (UTC / WIB)", "by pool:  2a09:bac5:* 2 probes ok 50%", "reconnects 0"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("report missing %q:\n%s", want, out)
 		}

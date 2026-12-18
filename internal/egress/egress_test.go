@@ -579,3 +579,94 @@ func TestNoStandbyWhenDisabledOrNoSpare(t *testing.T) {
 		t.Fatal("disabled standby started")
 	}
 }
+
+func TestHopReconnectsOwnIdentityFirst(t *testing.T) {
+	e, f := newTestEgress(t)
+	e.Cfg.ReconnectTries = 6
+	e.Cfg.AvoidPrefixes = []string{"2a09:bac1:"}
+	e.InitState("healthy")
+	writeConfig(t, e.SlotConfig("b"), "2606:4700:110:4444::1") // idle slot keeps its identity
+	st := e.LoadState()
+	st.MarkBurnt("2a09:bac5:3a22:37f5::1", 0, t0)
+	e.SaveState(st)
+	f.starts = []Trace{
+		{OK: true, IP: "2a09:bac5:3a22:37f5::7", Warp: "on"}, // spent
+		{OK: true, IP: "2a09:bac1:34a0:18::3", Warp: "on"},   // shared pool: avoided
+		{OK: true, IP: "2a09:bac5:3a25:25af::9", Warp: "on"}, // fresh
+	}
+	res := e.Hop(HopRequest{}, 4, time.Minute)
+	if !res.OK || res.Reconnects != 3 || res.Registered || res.UsedSpare || res.NewPrefix != "2a09:bac5:3a25:25af::" {
+		t.Fatalf("hop %+v", res)
+	}
+	if f.regCalls != 0 {
+		t.Fatal("a reconnect hop must not register")
+	}
+}
+
+func TestBrokenIdentityFallsBackToRegistration(t *testing.T) {
+	e, f := newTestEgress(t)
+	e.Cfg.ReconnectTries = 6
+	e.InitState("healthy")
+	writeConfig(t, e.SlotConfig("b"), "2606:4700:110:4444::1")
+	f.register = registerAs(t, "2606:4700:110:5555::1")
+	f.starts = []Trace{{Error: "tunnel down"}, {OK: true, IP: "2a09:bac5:3a25:25af::9", Warp: "on"}}
+	res := e.Hop(HopRequest{}, 4, time.Minute)
+	if !res.OK || res.Reconnects != 1 || !res.Registered || f.regCalls != 1 {
+		t.Fatalf("hop %+v regs=%d", res, f.regCalls)
+	}
+}
+
+func TestAvoidedPrefixAcceptedOnLastTry(t *testing.T) {
+	e, f := newTestEgress(t)
+	e.Cfg.ReconnectTries = 1
+	e.Cfg.AvoidPrefixes = []string{"2a09:bac1:"}
+	e.InitState("healthy")
+	writeConfig(t, e.SlotConfig("b"), "2606:4700:110:4444::1")
+	f.register = registerAs(t, "2606:4700:110:5555::1")
+	f.starts = []Trace{{OK: true, IP: "2a09:bac1:34a0:18::3", Warp: "on"}, {OK: true, IP: "2a09:bac1:3480:18::4", Warp: "on"}}
+	res := e.Hop(HopRequest{}, 1, time.Minute)
+	if !res.OK || res.NewPrefix != "2a09:bac1:3480:18::" {
+		t.Fatalf("an avoided address is still better than no hop: %+v", res)
+	}
+}
+
+func TestStandbyRerollsUntilPreferred(t *testing.T) {
+	e, f := newTestEgress(t)
+	e.Cfg.HotStandby = true
+	e.Cfg.StandbyTries = 4
+	e.Cfg.AvoidPrefixes = []string{"2a09:bac1:"}
+	e.InitState("healthy")
+	writeConfig(t, e.SlotConfig("b"), "2606:4700:110:4444::1")
+	f.starts = []Trace{
+		{OK: true, IP: "2a09:bac1:34c0:18::3", Warp: "on"},
+		{OK: true, IP: "2a09:bac5:3a24:1028::5", Warp: "on"},
+	}
+	if r := e.Ensure(false); !r.OK {
+		t.Fatalf("ensure %+v", r)
+	}
+	st := e.LoadState()
+	if st.Standby == nil || st.Standby.IP != "2a09:bac5:3a24:1028::5" || f.regCalls != 0 {
+		t.Fatalf("standby %+v regs=%d", st.Standby, f.regCalls)
+	}
+	// The standby address gets spent: the next check rerolls it.
+	st.MarkBurnt("2a09:bac5:3a24:1028::5", 0, t0)
+	e.SaveState(st)
+	f.starts = []Trace{{OK: true, IP: "2a09:bac5:3a26:30c8::6", Warp: "on"}}
+	e.Ensure(false)
+	if sb := e.LoadState().Standby; sb == nil || sb.IP != "2a09:bac5:3a26:30c8::6" {
+		t.Fatalf("spent standby not rerolled: %+v", sb)
+	}
+}
+
+func TestNewIdentityIsReconnectedNotReplaced(t *testing.T) {
+	e, f := newTestEgress(t)
+	e.Cfg.ReconnectTries = 3
+	e.Cfg.AvoidPrefixes = []string{"2a09:bac1:"}
+	e.InitState("healthy")
+	f.register = registerAs(t, "2606:4700:110:5555::1") // slot b has no identity yet
+	f.starts = []Trace{{OK: true, IP: "2a09:bac1:34a0:18::3", Warp: "on"}, {OK: true, IP: "2a09:bac5:3a21:18be::4", Warp: "on"}}
+	res := e.Hop(HopRequest{}, 4, time.Minute)
+	if !res.OK || f.regCalls != 1 || res.Reconnects != 1 || res.NewPrefix != "2a09:bac5:3a21:18be::" {
+		t.Fatalf("hop %+v regs=%d", res, f.regCalls)
+	}
+}

@@ -68,13 +68,14 @@ Event yang perlu dikenal:
 | `limit_detected` | alamat sekarang kena limit gratis |
 | `logs_user_error_detected`, `user_wall_reroll` | user dapat error di 9Router; pindah alamat dulu |
 | `startup_smoke_limit`, `startup_smoke_reroll` | alamat sudah habis saat start; pindah alamat |
-| `hop`, `hop_result` | pergantian alamat dan hasilnya (`ok`, `error_kind`, `switch_ms`, `used_spare`) |
+| `hop`, `hop_result` | pergantian alamat dan hasilnya (`ok`, `error_kind`, `switch_ms`, `standby`, `reconnects`, `registered`) |
 | `hop_wait_cooldown` | alamat baru juga habis; tunggu beberapa detik lalu coba lagi |
 | `hop_skipped` | pergantian belum diizinkan saat ini; `reason` menjelaskan alasannya |
 | `spent_pause` | banyak alamat habis berturut-turut; berhenti sejenak sebelum mencoba lagi |
 | `free_limit_global` | setiap alamat baru juga kena limit; pindah alamat dijeda sampai `resume_at` |
 | `user_wall_hop_skipped` | ada error dari user selama jeda; hanya alamat sekarang yang dites |
 | `standby_ready` | identitas berikutnya sudah hidup dan terverifikasi; pindah berikutnya instan |
+| `hop_candidate_rejected`, `standby_candidate_rejected` | alamat baru dilewati (`why`: `spent` habis, `avoided` dihindari, `same_block` blok sama, `not_up` tidak tersambung); percobaan berikutnya menyusul |
 | `wait_for_back` | kuota alamat ini sebentar lagi kembali; menunggu, bukan pindah |
 | `probe_session_bound` | chat uji itu sendiri yang kena limit; pakai chat uji baru |
 | `probe_budget_exhausted` | jatah request uji rutin hari ini habis (pindah alamat tetap jalan) |
@@ -116,9 +117,10 @@ Address blocks (/64 or IPv4)
   seen 15   worked at least once 1   only ever limited 14
   2a09:bac5:3a23:2723::        probes   3  ok   0%
   ...
+  by pool:  2a09:bac1:* 9 probes ok 0%  2a09:bac5:* 56 probes ok 29%
 
 Address switches (hops)
-  total 16   ok 100%   via hot standby 3
+  total 16   ok 100%   via hot standby 3   reconnects 9   new WARP sign-ups 1
   switch time: median 13.1 s   standby 2.3 s   cold start 14.4 s
   global limit pauses: 4, 140 min paused in total
 

@@ -103,7 +103,8 @@ func (c *Control) Handler() http.Handler {
 			time.AfterFunc(time.Duration(res.DrainS+1)*time.Second, func() { c.E.FinishDrain() })
 		}
 		logEvent("hop", "ok", res.OK, "reason", req.Reason, "slot", res.Slot,
-			"used_spare", res.UsedSpare, "switch_ms", res.SwitchMS, "attempts", res.Attempts,
+			"used_spare", res.UsedSpare, "reconnects", res.Reconnects, "registered", res.Registered,
+			"standby", res.Standby, "new_ip", res.NewIP, "switch_ms", res.SwitchMS, "attempts", res.Attempts,
 			"error_kind", res.ErrorKind, "error", tail(res.Error, 200))
 		code := http.StatusOK
 		if !res.OK {

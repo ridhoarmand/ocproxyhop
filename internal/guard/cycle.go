@@ -475,7 +475,9 @@ func nilIfEmpty(v any) any {
 func (g *Guard) recordHop(ok bool, oldPrefix string, res map[string]any, reason string) {
 	standby, _ := res["standby"].(bool)
 	spare, _ := res["used_spare"].(bool)
+	registered, _ := res["registered"].(bool)
 	g.record(Record{Kind: "hop", Egress: oldPrefix, NewEgr: Prefix64(str(res["new_ip"])), OK: boolPtr(ok),
 		SwitchMS: toFloat(res["switch_ms"]), Standby: standby, Spare: spare,
+		Reconnects: int(toFloat(res["reconnects"])), Registered: registered,
 		ErrKind: str(res["error_kind"]), Reason: reason})
 }
