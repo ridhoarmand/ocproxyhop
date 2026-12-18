@@ -29,9 +29,13 @@ type Record struct {
 	SwitchMS float64 `json:"switch_ms,omitempty"`
 	Standby  bool    `json:"standby,omitempty"`
 	Spare    bool    `json:"spare,omitempty"`
-	ErrKind  string  `json:"error_kind,omitempty"`
-	Reason   string  `json:"reason,omitempty"`
-	PauseS   float64 `json:"pause_s,omitempty"`
+	// Reconnects is how many times the hop restarted an existing identity;
+	// Registered means it had to sign up a new one.
+	Reconnects int     `json:"reconnects,omitempty"`
+	Registered bool    `json:"registered,omitempty"`
+	ErrKind    string  `json:"error_kind,omitempty"`
+	Reason     string  `json:"reason,omitempty"`
+	PauseS     float64 `json:"pause_s,omitempty"`
 }
 
 // HistoryMaxBytes rotates history.jsonl to history.jsonl.1 past this size
@@ -132,6 +136,22 @@ func pauseMinutes(recs []Record, now float64) float64 {
 	return total / 60
 }
 
+// addrFamily is the first two groups of an IPv6 block ("2a09:bac5:"), or
+// "IPv4" / "?".
+func addrFamily(egress string) string {
+	if egress == "" {
+		return "?"
+	}
+	if !strings.Contains(egress, ":") {
+		return "IPv4 "
+	}
+	p := strings.SplitN(egress, ":", 3)
+	if len(p) < 3 {
+		return egress
+	}
+	return p[0] + ":" + p[1] + ":"
+}
+
 // WriteReport prints a plain-text summary of the records. tz is the extra
 // timezone shown next to UTC (for example WIB). now marks the end of the
 // report: pauses are counted up to it and "Right now" is judged against it.
@@ -183,7 +203,9 @@ func WriteReport(w io.Writer, recs []Record, tz *time.Location, now float64) {
 	blocks := map[string]*blockStat{}
 	var probes, oks, limits, globals int
 	var waits, switchMS, standbyMS, coldMS []float64
-	var hops, hopOK, standbyHops int
+	var hops, hopOK, standbyHops, regHops, reconnects int
+	type famStat struct{ probes, ok int }
+	fams := map[string]*famStat{}
 	byHour := map[int][3]int{} // probes, ok, limit
 	for _, r := range recs {
 		switch r.Kind {
@@ -195,6 +217,16 @@ func WriteReport(w io.Writer, recs []Record, tz *time.Location, now float64) {
 				blocks[r.Egress] = b
 			}
 			b.probes++
+			fam := addrFamily(r.Egress)
+			fs := fams[fam]
+			if fs == nil {
+				fs = &famStat{}
+				fams[fam] = fs
+			}
+			fs.probes++
+			if r.Class == "ok" {
+				fs.ok++
+			}
 			h := time.Unix(int64(r.TS), 0).UTC().Hour()
 			c := byHour[h]
 			c[0]++
@@ -214,6 +246,10 @@ func WriteReport(w io.Writer, recs []Record, tz *time.Location, now float64) {
 			byHour[h] = c
 		case "hop":
 			hops++
+			reconnects += r.Reconnects
+			if r.Registered {
+				regHops++
+			}
 			if r.OK != nil && *r.OK {
 				hopOK++
 				if r.SwitchMS > 0 {
@@ -270,10 +306,21 @@ func WriteReport(w io.Writer, recs []Record, tz *time.Location, now float64) {
 		}
 		fmt.Fprintf(w, "  %-28s probes %3d  ok %s\n", e.k, e.v.probes, pct(e.v.ok, e.v.probes))
 	}
+	var famNames []string
+	for k := range fams {
+		famNames = append(famNames, k)
+	}
+	sort.Strings(famNames)
+	fmt.Fprint(w, "  by pool:")
+	for _, k := range famNames {
+		fmt.Fprintf(w, "  %s* %d probes ok %s", k, fams[k].probes, strings.TrimSpace(pct(fams[k].ok, fams[k].probes)))
+	}
+	fmt.Fprintln(w)
 	fmt.Fprintln(w)
 
 	fmt.Fprintln(w, "Address switches (hops)")
-	fmt.Fprintf(w, "  total %d   ok %s   via hot standby %d\n", hops, pct(hopOK, hops), standbyHops)
+	fmt.Fprintf(w, "  total %d   ok %s   via hot standby %d   reconnects %d   new WARP sign-ups %d\n",
+		hops, pct(hopOK, hops), standbyHops, reconnects, regHops)
 	if len(switchMS) > 0 {
 		fmt.Fprintf(w, "  switch time: median %.1f s", quantile(switchMS, .5)/1000)
 		if len(standbyMS) > 0 {

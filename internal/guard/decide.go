@@ -139,7 +139,7 @@ func ProbeBudgetOK(c Config, st *HopState, now float64, kind string) (bool, stri
 // HopResultDetails picks the /hop fields worth logging in hop_result.
 func HopResultDetails(res map[string]any) []any {
 	var out []any
-	for _, k := range []string{"error", "error_kind", "attempts", "used_spare", "slot",
+	for _, k := range []string{"error", "error_kind", "attempts", "used_spare", "reconnects", "registered", "standby", "slot",
 		"switch_ms", "register_backoff_s"} {
 		v, ok := res[k]
 		if !ok || v == nil || v == "" {

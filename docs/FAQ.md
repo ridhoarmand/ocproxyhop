@@ -68,9 +68,12 @@ Only to find 9Router and join its network automatically. You can run without
 it; see [CONFIGURATION.md](CONFIGURATION.md#without-the-docker-socket).
 
 **Does it register many WARP accounts?**
-It registers a new WARP identity (a free, anonymous device) for each switch
-and keeps two spares ready. Cloudflare limits how fast a server may register;
-when that happens ocproxyhop pauses registration and uses its spares.
+No. Each of its two tunnels keeps one WARP identity (a free, anonymous
+device), and a switch simply reconnects it: WARP gives a different address
+block on almost every connection. A new identity is only registered when one
+breaks, and two spares are kept for that. Cloudflare limits how fast a server
+may register; when that happens ocproxyhop pauses registration and uses its
+spares.
 
 **How do updates to the WARP client arrive?**
 As pull requests from a bot that a person reviews and merges. See

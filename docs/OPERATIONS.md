@@ -68,13 +68,14 @@ The events worth knowing:
 | `limit_detected` | the current address hit the free limit |
 | `logs_user_error_detected`, `user_wall_reroll` | a user got an error in 9Router; switching first |
 | `startup_smoke_limit`, `startup_smoke_reroll` | the address was already spent at startup; switching |
-| `hop`, `hop_result` | an address switch and its outcome (`ok`, `error_kind`, `switch_ms`, `used_spare`) |
+| `hop`, `hop_result` | an address switch and its outcome (`ok`, `error_kind`, `switch_ms`, `standby`, `reconnects`, `registered`) |
 | `hop_wait_cooldown` | the new address is spent too; waiting a few seconds, then trying again |
 | `hop_skipped` | a switch was not allowed right now; `reason` says why |
 | `spent_pause` | many spent addresses in a row; pausing before trying more |
 | `free_limit_global` | every new address is limited too; pausing switches until `resume_at` |
 | `user_wall_hop_skipped` | a user error came in during a pause; only the current address is tested |
 | `standby_ready` | the next identity is running and verified; the next switch is instant |
+| `hop_candidate_rejected`, `standby_candidate_rejected` | a new address was passed over (`why`: `spent`, `avoided`, `same_block`, `not_up`); the next try follows |
 | `wait_for_back` | this address's quota returns in a moment; waiting instead of switching |
 | `probe_session_bound` | the test chat itself is limited; using a new test chat |
 | `probe_budget_exhausted` | today's routine test requests are used up (switching still works) |
@@ -115,9 +116,10 @@ Address blocks (/64 or IPv4)
   seen 15   worked at least once 1   only ever limited 14
   2a09:bac5:3a23:2723::        probes   3  ok   0%
   ...
+  by pool:  2a09:bac1:* 9 probes ok 0%  2a09:bac5:* 56 probes ok 29%
 
 Address switches (hops)
-  total 16   ok 100%   via hot standby 3
+  total 16   ok 100%   via hot standby 3   reconnects 9   new WARP sign-ups 1
   switch time: median 13.1 s   standby 2.3 s   cold start 14.4 s
   global limit pauses: 4, 140 min paused in total
 

@@ -20,7 +20,7 @@ container ocproxyhop
     ocproxyhop egress     API kontrol :18080 (hanya loopback)
       usque slot a        SOCKS5 127.0.0.1:40000 -> WARP
       usque slot b        SOCKS5 127.0.0.1:40001 -> WARP (hop berikutnya / drain)
-      penjaga cadangan    mendaftarkan identitas WARP lebih dulu
+      penjaga cadangan    menyimpan identitas WARP cadangan untuk yang rusak
     ocproxyhop guard      deteksi limit, hop, watchdog pool, notifikasi Telegram
 ```
 
@@ -108,11 +108,18 @@ tidak memicu hop.
 ![Satu hop, langkah demi langkah](img/hop-sequence.id.svg)
 
 1. Catat alamat lama. Kesehatan tetap `healthy`; slot aktif tetap melayani.
-2. Siapkan identitas di slot yang menganggur: cadangan kalau masih ada, kalau
-   tidak pendaftaran baru (dilewati selama pendaftaran sedang dijeda).
+2. Sambung ulang identitas WARP milik slot yang menganggur. WARP memberi `/64`
+   yang berbeda hampir di setiap sambungan, jadi kebanyakan hop tidak perlu
+   identitas baru (sampai `RECONNECT_TRIES` kali, bawaan 6). Hanya kalau slot
+   itu belum punya identitas, atau identitasnya tidak mau tersambung, diambil
+   cadangan atau didaftarkan yang baru (pendaftaran dilewati selama sedang
+   dijeda); identitas baru itu lalu disambung ulang dengan cara yang sama.
 3. Nyalakan usque di slot itu dan verifikasi lewat port SOCKS-nya sendiri:
-   `warp=on`, `/64` berbeda, blok yang belum ditandai habis, dan jawaban HTTP
-   dari `https://opencode.ai/` (status apa pun dihitung; gagal konek tidak).
+   `warp=on`, `/64` berbeda, blok yang belum ditandai habis, alamat di luar
+   `AVOID_PREFIXES` (kecuali di percobaan terakhir), dan jawaban HTTP dari
+   `https://opencode.ai/` (status apa pun dihitung; gagal konek tidak).
+   Kandidat yang ditolak dicatat sebagai `hop_candidate_rejected` beserta
+   alasannya.
 4. Arahkan `upstreams.json` ke slot baru, tandai blok lama habis, naikkan
    epoch, simpan state. Slot lama drain selama `HOP_DRAIN_S`, lalu berhenti.
 5. Kalau verifikasi gagal, kandidat dihentikan dan identitas berikutnya
@@ -141,14 +148,25 @@ uji di alamat sekarang, tapi tanpa pindah alamat.
 
 ### Hot standby
 
-Setelah hop, slot lama drain lalu menjadi **hot standby**: identitas cadangan
-dinyalakan di sana dan diverifikasi lebih dulu (`standby_ready`). Hop
-berikutnya cukup mengecek ulang (`warp=on`, belum terpakai, opencode.ai
-menjawab) lalu pindah dalam waktu jauh di bawah satu detik, bukan menyalakan
-usque dari awal (5–10 detik). Kalau alamat standby sempat terpakai, hop kembali
-ke jalur biasa. Standby hanya memakai identitas cadangan; ia tidak pernah
+Setelah hop, slot lama drain lalu menjadi **hot standby**: identitasnya sendiri
+(atau cadangan) disambung ulang di sana sampai mendapat `/64` yang belum habis,
+tidak termasuk `AVOID_PREFIXES`, dan bukan alamat yang aktif (sampai
+`STANDBY_TRIES` kali per pengecekan, bawaan 4), lalu diverifikasi lebih dulu
+(`standby_ready`; alamat yang dilewati dicatat sebagai
+`standby_candidate_rejected`). Standby yang alamatnya keburu habis diganti di
+pengecekan berikutnya. Hop berikutnya cukup mengecek ulang (`warp=on`, belum
+terpakai, opencode.ai menjawab) lalu pindah dalam waktu jauh di bawah satu
+detik, bukan menyalakan usque dari awal (sekitar 6 detik). Standby tidak pernah
 mendaftar sendiri. `HOT_STANDBY=false` mematikannya (hemat sekitar 15 MB
 memori).
+
+**Kumpulan alamat WARP** (diukur di Singapura, Desember 2026): alamat datang
+dari dua keluarga. `2a09:bac1:34x0:18::` hanya empat blok `/64` yang dipakai
+bersama semua orang dan hampir selalu kena limit; `2a09:bac5:3a2X:YYYY::`
+adalah kumpulan besar, hampir setiap sambungan mendapat blok berbeda. Karena
+itu `AVOID_PREFIXES` bawaannya `2a09:bac1:`. Endpoint WARP, port, atau HTTP/2
+yang lain tidak mengubah lokasi maupun kumpulan alamat; IPv4 WARP hanya satu
+alamat bersama.
 
 Kalau limit muncul lagi dengan waktu reset yang sama di `/64` yang berbeda,
 berarti chat probe itu sendiri yang kena limit (OpenCode bisa mengikat limit
@@ -156,6 +174,8 @@ ke chat). Guard lalu mengganti sesi probe, bukan menghabiskan alamat lagi.
 
 ### Identitas dan pendaftaran
 
+- Setiap slot menyimpan identitasnya sendiri; hop menyambungnya ulang, bukan
+  mendaftar, jadi cadangan hanya dibutuhkan kalau ada identitas yang rusak.
 - `masque/spare/` menyimpan `SPARE_IDENTITIES` identitas yang sudah terdaftar
   (bawaan 2). Loop di latar belakang mengisinya lagi, paling sering sekali per
   `SPARE_REFILL_MIN_S`, di luar kunci hop supaya tidak pernah menunda hop.

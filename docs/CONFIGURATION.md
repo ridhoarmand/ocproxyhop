@@ -104,6 +104,9 @@ These have sensible defaults; change them only with a reason.
 | `HUNT_GAP_S` | `5` | shorter gap while hunting right after a spent new address |
 | `GLOBAL_LIMIT_AFTER` | `5` | this many different addresses limited in a row (with a long wait) = pause hops until the earliest reset; `0` = off |
 | `HOT_STANDBY` | `true` | keep the next WARP identity running and verified, so a switch takes under a second (+15 MB memory) |
+| `RECONNECT_TRIES` | `6` | a switch first reconnects the idle identity this many times (each gets a new `/64`, about 6 s) before taking a spare or a new identity; `0` = always a new identity |
+| `STANDBY_TRIES` | `4` | reconnects per check while the hot standby looks for a fresh, preferred address |
+| `AVOID_PREFIXES` | `2a09:bac1:` | comma-separated address prefixes passed over while another try is left (WARP's small shared pool); empty = none |
 | `REWALL_S` | `180` | a limit within this time after a switch counts as hunting |
 | `MAX_HUNT_HOPS` | `6` | switches per check before waiting for the next one |
 | `MAX_FAILED_HOPS` | `15` | failed or spent switches in a row before pausing |

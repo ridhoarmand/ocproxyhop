@@ -19,7 +19,7 @@ container ocproxyhop
     ocproxyhop egress     control API :18080 (loopback only)
       usque slot a        SOCKS5 127.0.0.1:40000 -> WARP
       usque slot b        SOCKS5 127.0.0.1:40001 -> WARP (next hop / draining)
-      spare keeper        keeps WARP identities registered in advance
+      spare keeper        keeps spare WARP identities for broken ones
     ocproxyhop guard      limit detection, hops, pool watchdog, Telegram alerts
 ```
 
@@ -102,11 +102,17 @@ answers; a router that is down stays `upstream` and never causes a hop.
 ![A hop, step by step](img/hop-sequence.svg)
 
 1. Record the old address. Health stays `healthy`; the active slot keeps serving.
-2. Put an identity into the idle slot: a spare if one is left, otherwise a new
-   registration (skipped while registration is backing off).
+2. Reconnect the idle slot's own WARP identity. WARP hands out a different
+   `/64` on almost every connection, so most hops need no new identity (up to
+   `RECONNECT_TRIES`, default 6). Only when the slot has no identity, or it
+   does not come up, does it take a spare or register a new one (registration
+   is skipped while it is backing off); that new identity is then reconnected
+   the same way.
 3. Start usque on the idle slot and verify through its own SOCKS port: `warp=on`,
-   a different `/64`, a bucket not marked spent, and an HTTP answer from
+   a different `/64`, a bucket not marked spent, an address outside
+   `AVOID_PREFIXES` (unless it is the last try), and an HTTP answer from
    `https://opencode.ai/` (any status counts; a connect failure does not).
+   A rejected candidate is logged as `hop_candidate_rejected` with the reason.
 4. Point `upstreams.json` at the new slot, mark the old bucket spent, raise the
    epoch, and save state. The old slot drains for `HOP_DRAIN_S`, then stops.
 5. If verification fails, stop the candidate and try the next identity. The
@@ -133,13 +139,24 @@ trigger a test request on the current address, but no switch.
 
 ### Hot standby
 
-After a hop the old slot drains, then becomes the **hot standby**: a spare
-identity is started there and verified in advance (`standby_ready`). The next
-hop re-checks it (`warp=on`, not spent, opencode.ai answers) and switches in
-well under a second, instead of starting usque from scratch (5–10 s). If the
-standby address got spent meanwhile, the hop falls back to the normal path.
-Only spare identities are used for the standby; it never registers on its own.
+After a hop the old slot drains, then becomes the **hot standby**: its own
+identity (or a spare) is reconnected there until it lands on a `/64` that is
+not spent, not in `AVOID_PREFIXES` and not the active one (up to
+`STANDBY_TRIES` per check, default 4), then verified in advance
+(`standby_ready`; passed-over addresses are logged as
+`standby_candidate_rejected`). A standby whose address gets spent meanwhile is
+replaced at the next check. The next hop re-checks it (`warp=on`, not spent,
+opencode.ai answers) and switches in well under a second, instead of starting
+usque from scratch (about 6 s). The standby never registers on its own.
 `HOT_STANDBY=false` turns it off (saves about 15 MB of memory).
+
+**The WARP address pool** (measured in Singapore, December 2026): addresses
+come from two families. `2a09:bac1:34x0:18::` is only four `/64` blocks shared
+by everyone, almost always limited; `2a09:bac5:3a2X:YYYY::` is a large set
+where nearly every connection gets a different block. That is why
+`AVOID_PREFIXES` defaults to `2a09:bac1:`. Another WARP endpoint, port or
+HTTP/2 does not change the colo or the pool; WARP IPv4 is a single shared
+address.
 
 If a limit comes back with the same reset time on a different `/64`, the probe
 chat itself is limited (OpenCode can tie a limit to a chat). The guard then
@@ -147,6 +164,8 @@ rotates its probe session instead of burning more addresses.
 
 ### Identities and registration
 
+- Each slot keeps its own identity; hops reconnect it instead of registering,
+  so spares are only needed when an identity breaks.
 - `masque/spare/` keeps `SPARE_IDENTITIES` registered identities (default 2).
   A background loop refills it, at most once per `SPARE_REFILL_MIN_S`, outside
   the hop lock so it never delays a hop.
