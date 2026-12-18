@@ -226,10 +226,3 @@ docker run --rm -v ocproxyhop_ocproxyhop-state:/data -v "$PWD":/backup alpine \
 Backup itu berisi kredensial (identitas WARP, password proxy): simpan secara
 pribadi. Memindahkan volume tidak wajib; volume baru cukup mendaftarkan
 identitas baru. Image ini juga jalan di server ARM (`linux/arm64`).
-
-## Pindah dari nama image lama
-
-Proyek ini dulu menerbitkan `ghcr.io/armandho-dev/ocproxyhop-proxy`. Ganti
-baris `image:` menjadi `ghcr.io/ridhoarmand/ocproxyhop-proxy:latest` lalu
-update stack-nya. Pakai volume yang sama: versi baru membaca state lama dan
-memindahkan identitas tunggal yang lama ke slot a dengan sendirinya.

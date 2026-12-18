@@ -222,10 +222,3 @@ docker run --rm -v ocproxyhop_ocproxyhop-state:/data -v "$PWD":/backup alpine \
 The backup contains credentials (WARP identities, the proxy password): keep it
 private. Moving is optional; a fresh volume simply registers new identities.
 The image also runs on ARM servers (`linux/arm64`).
-
-## Moving from the old image name
-
-The project used to publish `ghcr.io/armandho-dev/ocproxyhop-proxy`. Change
-the `image:` line to `ghcr.io/ridhoarmand/ocproxyhop-proxy:latest` and update
-the stack. Keep the same volume: the new version reads the old state and moves
-the old single identity into slot a by itself.
