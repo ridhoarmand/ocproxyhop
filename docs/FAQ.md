@@ -26,9 +26,10 @@ Two reasons, and a switch helps with neither:
 
 Each limited address gets its quota back about an hour later (the `back_at`
 time in the log). When several new addresses in a row are limited with a long
-wait, ocproxyhop logs `free_limit_global` and pauses until the earliest one
-comes back, instead of burning WARP identities. Nothing is broken; it tries
-again by itself.
+wait, ocproxyhop logs `free_limit_global` and stops hunting until the earliest
+one comes back. It still tries one new address every 10 minutes, and when you
+send a message (at most once per 5 minutes), so it notices at once when the
+limit lifts. Nothing is broken; it tries again by itself.
 
 **When does the limit lift?**
 For one address: at its `back_at` time in the log, usually about an hour

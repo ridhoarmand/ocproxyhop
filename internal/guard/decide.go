@@ -35,7 +35,7 @@ func DecideHop(classification string, st *HopState, c Config, now float64) (bool
 	}
 	// An expired pause clears the latch and allows a trial hop.
 	if st.PauseUntil != 0 && now >= st.PauseUntil {
-		st.FailedHops, st.SpentStreak, st.PauseUntil, st.StreakMinBackAt = 0, 0, 0, 0
+		st.FailedHops, st.SpentStreak, st.PauseUntil, st.StreakMinBackAt, st.GlobalPause = 0, 0, 0, 0, false
 	}
 	if st.PauseUntil != 0 && now < st.PauseUntil {
 		return false, fmt.Sprintf("paused after spent streak (%ds left)", int(st.PauseUntil-now))

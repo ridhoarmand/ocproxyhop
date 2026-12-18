@@ -54,9 +54,9 @@ What the log events mean: [OPERATIONS.md](OPERATIONS.md#reading-the-log).
 - **`free_limit_global` or many `spent_pause` lines.** Not a bug. Every new
   address was limited too: either all shared WARP addresses are used up, or
   OpenCode is limiting free use for everyone. The guard pauses until the
-  earliest `back_at` (usually within an hour) instead of switching in vain.
-  A user error during the pause still triggers a test request, so service
-  resumes as soon as the limit lifts. See [FAQ.md](FAQ.md).
+  earliest `back_at` (usually within an hour) instead of switching in vain,
+  but still tries one new address every 10 minutes and when you send a
+  message, so service resumes as soon as the limit lifts. See [FAQ.md](FAQ.md).
 - **The `back_at` time has passed but it is still limited.** During a global
   limit OpenCode keeps moving `back_at` forward. Nothing to fix; the guard
   keeps testing. See [FAQ.md](FAQ.md) (*When does the limit lift?*).

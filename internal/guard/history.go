@@ -195,7 +195,7 @@ func WriteReport(w io.Writer, recs []Record, tz *time.Location, now float64) {
 		fmt.Fprintln(w, "  no working address in this period")
 	}
 	if pauseEnd > now && lastClass != "ok" {
-		fmt.Fprintf(w, "  global limit: switching paused until about %s (a user error still triggers a test)\n", fl(pauseEnd))
+		fmt.Fprintf(w, "  global limit: hunt paused until about %s (one new address is still tried every few minutes)\n", fl(pauseEnd))
 	}
 	fmt.Fprintln(w)
 
