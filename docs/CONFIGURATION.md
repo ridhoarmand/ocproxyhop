@@ -102,7 +102,9 @@ These have sensible defaults; change them only with a reason.
 |---|---|---|
 | `HOP_COOLDOWN_S` | `75` | minimum time between switches (outside a hunt) |
 | `HUNT_GAP_S` | `5` | shorter gap while hunting right after a spent new address |
-| `GLOBAL_LIMIT_AFTER` | `5` | this many different addresses limited in a row (with a long wait) = pause hops until the earliest reset; `0` = off |
+| `GLOBAL_LIMIT_AFTER` | `5` | this many different addresses limited in a row (with a long wait) = pause the hunt until the earliest reset; `0` = off |
+| `GLOBAL_PAUSE_TRIAL_S` | `600` | during that pause, switch to one new address and test it this often (never more often than `GLOBAL_PAUSE_HOP_S`); `0` = off |
+| `GLOBAL_PAUSE_HOP_S` | `300` | during that pause, a user error may switch at most this often; `0` = never |
 | `HOT_STANDBY` | `true` | keep the next WARP identity running and verified, so a switch takes under a second (+15 MB memory) |
 | `RECONNECT_TRIES` | `6` | a switch first reconnects the idle identity this many times (each gets a new `/64`, about 6 s) before taking a spare or a new identity; `0` = always a new identity |
 | `STANDBY_TRIES` | `4` | reconnects per check while the hot standby looks for a fresh, preferred address |

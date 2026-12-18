@@ -134,8 +134,11 @@ daily budget. After `MAX_FAILED_HOPS` spent addresses in a row it pauses for
 a row are limited and each returns later than `WAIT_FOR_BACK_S`, the limit is
 not tied to an address: every WARP block is used up, or OpenCode caps free use
 for everyone. The guard logs `free_limit_global` and pauses hops until the
-earliest `back_at` (at most an hour). User errors during the pause still
-trigger a test request on the current address, but no switch.
+earliest `back_at` (at most an hour). Since a switch is only a reconnect, the
+pause is not complete: every `GLOBAL_PAUSE_TRIAL_S` (default 600) the guard
+switches to one new address and tests it (`global_trial_reroll`), and a user
+error switches once per `GLOBAL_PAUSE_HOP_S` (default 300) before its test. The
+first address that works ends the pause.
 
 ### Hot standby
 

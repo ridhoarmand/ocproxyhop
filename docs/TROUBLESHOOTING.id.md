@@ -55,8 +55,9 @@ Arti event di log: [OPERATIONS.id.md](OPERATIONS.id.md#membaca-log).
   alamat baru juga kena limit: entah semua alamat WARP bersama sudah terpakai,
   atau OpenCode sedang membatasi pemakaian gratis untuk semua orang. Guard
   berhenti sampai `back_at` paling awal (biasanya kurang dari satu jam), bukan
-  pindah-pindah sia-sia. Error dari user selama jeda tetap memicu request uji,
-  jadi layanan langsung jalan lagi begitu limit dibuka. Lihat
+  pindah-pindah sia-sia, tapi tetap mencoba satu alamat baru setiap 10 menit
+  dan saat kamu mengirim pesan, jadi layanan langsung jalan lagi begitu limit
+  dibuka. Lihat
   [FAQ.id.md](FAQ.id.md).
 - **Waktu `back_at` sudah lewat tapi masih kena limit.** Saat limit global,
   OpenCode terus memundurkan `back_at`. Tidak ada yang perlu diperbaiki; guard

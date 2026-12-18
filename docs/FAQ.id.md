@@ -28,8 +28,10 @@ Ada dua penyebab, dan pindah alamat tidak menolong keduanya:
 Kuota setiap alamat yang kena limit kembali sekitar satu jam kemudian (waktu
 `back_at` di log). Kalau beberapa alamat baru berturut-turut kena limit dengan
 waktu tunggu yang lama, ocproxyhop mencatat `free_limit_global` dan berhenti
-sampai alamat paling awal pulih, bukan menghabiskan identitas WARP. Tidak ada
-yang rusak; ia mencoba lagi sendiri.
+berburu alamat sampai alamat paling awal pulih. Ia tetap mencoba satu alamat
+baru setiap 10 menit, dan saat kamu mengirim pesan (paling sering sekali per 5
+menit), jadi ia langsung tahu begitu limit dibuka. Tidak ada yang rusak; ia
+mencoba lagi sendiri.
 
 **Kapan limitnya lepas?**
 Untuk satu alamat: pada waktu `back_at` di log, biasanya sekitar satu jam

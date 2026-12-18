@@ -72,8 +72,9 @@ The events worth knowing:
 | `hop_wait_cooldown` | the new address is spent too; waiting a few seconds, then trying again |
 | `hop_skipped` | a switch was not allowed right now; `reason` says why |
 | `spent_pause` | many spent addresses in a row; pausing before trying more |
-| `free_limit_global` | every new address is limited too; pausing switches until `resume_at` |
-| `user_wall_hop_skipped` | a user error came in during a pause; only the current address is tested |
+| `free_limit_global` | every new address is limited too; the hunt pauses until `resume_at`, with a trial every `next_trial_s` |
+| `global_trial_reroll` | during a global-limit pause: trying one new address in case the limit lifted |
+| `user_wall_hop_skipped` | a user error came in right after a switch or during a pause; only the current address is tested |
 | `standby_ready` | the next identity is running and verified; the next switch is instant |
 | `hop_candidate_rejected`, `standby_candidate_rejected` | a new address was passed over (`why`: `spent`, `avoided`, `same_block`, `not_up`); the next try follows |
 | `wait_for_back` | this address's quota returns in a moment; waiting instead of switching |
@@ -106,7 +107,7 @@ Example, during an evening when OpenCode limited everyone:
 Right now
   last test request 2026-12-17 16:11 UTC (23:11 WIB): limit
   last working address seen 2026-12-17 13:03 UTC (20:03 WIB)
-  global limit: switching paused until about 2026-12-17 17:00 UTC (00:00 WIB) (a user error still triggers a test)
+  global limit: hunt paused until about 2026-12-17 17:00 UTC (00:00 WIB) (one new address is still tried every few minutes)
 
 Test requests (probes)
   total 21   ok   5%   limited  95%

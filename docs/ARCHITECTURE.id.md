@@ -143,8 +143,11 @@ berturut-turut kena limit dan masing-masing baru pulih lebih lama dari
 `WAIT_FOR_BACK_S`, berarti limitnya tidak terikat ke alamat: semua blok WARP
 sudah terpakai, atau OpenCode membatasi pemakaian gratis untuk semua orang.
 Guard mencatat `free_limit_global` dan menghentikan hop sampai `back_at` paling
-awal (paling lama satu jam). Error dari user selama jeda tetap memicu request
-uji di alamat sekarang, tapi tanpa pindah alamat.
+awal (paling lama satu jam). Karena pindah alamat hanya berupa sambung ulang,
+jedanya tidak total: setiap `GLOBAL_PAUSE_TRIAL_S` (bawaan 600) guard pindah ke
+satu alamat baru dan mengetesnya (`global_trial_reroll`), dan error dari user
+boleh memicu pindah sekali per `GLOBAL_PAUSE_HOP_S` (bawaan 300) sebelum dites.
+Alamat pertama yang berhasil mengakhiri jeda.
 
 ### Hot standby
 

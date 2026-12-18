@@ -550,14 +550,52 @@ func TestGlobalLimitPausesUntilEarliestReset(t *testing.T) {
 	if h.g.St.PauseUntil < wantUntil-30 || h.g.St.PauseUntil > wantUntil+30 {
 		t.Fatalf("pause until %v, want about %v", h.g.St.PauseUntil, wantUntil)
 	}
-	if !r.Followup || r.NextDelay < 2400 {
-		t.Fatalf("next check should be at the reset: %+v", r)
+	if !r.Followup || r.NextDelay != 600 || !h.g.St.GlobalPause {
+		t.Fatalf("next check should be a trial in GLOBAL_PAUSE_TRIAL_S: %+v", r)
 	}
-	// A user wall during the pause probes but does not hop.
+	// A user wall right after the last hop probes but does not hop.
 	h.events, h.probes = nil, []ProbeResult{limitAt(60)}
 	h.g.ProbeCycle("", "logs", "", h.now+60)
 	if len(h.hops) != 4 || !h.has("user_wall_hop_skipped") {
 		t.Fatalf("hopped during a global pause: %v", h.names())
+	}
+	// Later in the pause a user wall may switch once (a reconnect is free).
+	h.events, h.probes = nil, []ProbeResult{limitAt(75)}
+	h.g.ProbeCycle("", "logs", "", h.now+400)
+	if len(h.hops) != 5 || !h.has("user_wall_reroll") || !h.has("free_limit_global") {
+		t.Fatalf("user wall in a long pause: %v", h.names())
+	}
+	// The scheduled trial switches to a new address and probes it; when it
+	// works the pause ends.
+	h.events, h.probes = nil, []ProbeResult{pOK}
+	h.g.ProbeCycle("", "hunt", "", h.now+800)
+	if len(h.hops) != 6 || !h.has("global_trial_reroll") || !h.has("probe_ok") {
+		t.Fatalf("trial: %v", h.names())
+	}
+	if h.g.St.PauseUntil != 0 || h.g.St.GlobalPause {
+		t.Fatal("a working address must end the global pause")
+	}
+}
+
+func TestPauseDoesNotBecomeAProbeLoop(t *testing.T) {
+	// A limited probe during a spent-streak pause waits for the pause end
+	// instead of re-probing the same address every HUNT_GAP_S.
+	h := newHarness(t, ProbeResult{Class: "limit", Status: 429})
+	h.g.St.PauseUntil = h.now + 900
+	h.g.St.SpentStreak = 3
+	r := h.g.ProbeCycle("", "periodic", "", h.now)
+	if len(h.hops) != 0 || r.NextDelay < 850 {
+		t.Fatalf("next probe in %v s (%v)", r.NextDelay, h.names())
+	}
+}
+
+func TestSpentPauseStillBlocksUserWall(t *testing.T) {
+	// Only the global pause allows trial hops; a spent-streak pause does not.
+	h := newHarness(t, ProbeResult{Class: "limit", Status: 429})
+	h.g.St.PauseUntil = h.now + 3000
+	h.g.ProbeCycle("", "logs", "", h.now)
+	if len(h.hops) != 0 || !h.has("user_wall_hop_skipped") {
+		t.Fatalf("%v", h.names())
 	}
 }
 
@@ -619,7 +657,7 @@ func TestReportPausesMerged(t *testing.T) {
 	var buf strings.Builder
 	WriteReport(&buf, recs, nil, 9600)
 	out := buf.String()
-	for _, want := range []string{"Right now", "no working address", "switching paused until about", "87 min paused"} {
+	for _, want := range []string{"Right now", "no working address", "hunt paused until about", "87 min paused"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("report missing %q:\n%s", want, out)
 		}

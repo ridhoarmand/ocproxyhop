@@ -11,6 +11,7 @@
 package guard
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -57,7 +58,13 @@ type Config struct {
 	// all returning later than WaitForBack, means the limit is not per
 	// address right now; hops pause until the earliest reset.
 	GlobalLimitAfter int
-	AlertEgressAfter float64
+	// During a global-limit pause switching is cheap (a reconnect), so the
+	// guard still tries one new address now and then: a user error may hop
+	// once per GlobalPauseHopGap, and a trial hop + probe runs every
+	// GlobalPauseTrial seconds. 0 turns either off.
+	GlobalPauseHopGap float64
+	GlobalPauseTrial  float64
+	AlertEgressAfter  float64
 }
 
 // Defaults returns the built-in configuration.
@@ -68,7 +75,7 @@ func Defaults() Config {
 		HopURL: "http://127.0.0.1:18080/hop", HopTimeout: 480,
 		Cooldown: 75, Backoff: 180, MaxFailedHops: 15, HealthInterval: 30,
 		ReprobeAfterHop: 15, WaitForBack: 150, Rewall: 180, HuntGap: 5,
-		MaxHuntHops: 6, HuntSettle: 1, GlobalLimitAfter: 5, ProbeIntervalMax: 1800, ProbeDailyBudget: 40,
+		MaxHuntHops: 6, HuntSettle: 1, GlobalLimitAfter: 5, GlobalPauseHopGap: 300, GlobalPauseTrial: 600, ProbeIntervalMax: 1800, ProbeDailyBudget: 40,
 		WatchdogEnabled: true, WatchdogInterval: 300,
 		LogsPollEnabled: true, LogsPollInterval: 10,
 		UserWallRecent: 120, UserWallMinGap: 12,
@@ -158,5 +165,17 @@ func FromEnv() Config {
 		AlertBlindAfter:    envNum("ALERT_BLIND_AFTER_S", d.AlertBlindAfter),
 		AlertEgressAfter:   envNum("ALERT_EGRESS_AFTER_S", d.AlertEgressAfter),
 		GlobalLimitAfter:   int(envNum("GLOBAL_LIMIT_AFTER", float64(d.GlobalLimitAfter))),
+		GlobalPauseHopGap:  envNum("GLOBAL_PAUSE_HOP_S", d.GlobalPauseHopGap),
+		GlobalPauseTrial:   envNum("GLOBAL_PAUSE_TRIAL_S", d.GlobalPauseTrial),
 	}
+}
+
+// globalTrialEvery is how often a global-limit pause tries a new address: a
+// trial must also be allowed to switch, so it is never shorter than the
+// switch gap. 0 = no trials.
+func (c Config) globalTrialEvery() float64 {
+	if c.GlobalPauseTrial <= 0 || c.GlobalPauseHopGap <= 0 {
+		return 0
+	}
+	return math.Max(c.GlobalPauseTrial, c.GlobalPauseHopGap)
 }

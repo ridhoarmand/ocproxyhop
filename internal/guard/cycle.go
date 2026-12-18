@@ -26,14 +26,27 @@ type CycleResult struct {
 
 func boolPtr(b bool) *bool { return &b }
 
+// globalPauseHopAllowed: during a global-limit pause a switch costs only a
+// reconnect, so one is allowed per GlobalPauseHopGap.
+func (g *Guard) globalPauseHopAllowed(now float64) bool {
+	st, c := g.St, g.Cfg
+	if !st.GlobalPause || c.GlobalPauseHopGap <= 0 {
+		return false
+	}
+	return st.LastHopAt == 0 || now-st.LastHopAt >= c.GlobalPauseHopGap
+}
+
 // Reroll hops before probing when a request already hit the free limit
 // (source "user") or autosetup's smoke did ("smoke", no debounce).
 // It returns nil when the reroll is skipped.
 func (g *Guard) Reroll(now float64, source string, enforceGap bool) *bool {
 	st, c := g.St, g.Cfg
 	prefix, reason := "user_wall", "user_wall"
-	if source == "smoke" {
+	switch source {
+	case "smoke":
 		prefix, reason = "startup_smoke", "startup_smoke"
+	case "global":
+		prefix, reason = "global_trial", "limit"
 	}
 	var userModel any
 	if st.LastUserErrorModel != "" {
@@ -51,7 +64,7 @@ func (g *Guard) Reroll(now float64, source string, enforceGap bool) *bool {
 		return skip("hop_backoff", "backoff_left_s", int(c.Backoff-(now-st.LastFailureAt)),
 			"note", "the last hop failed; probing the current egress while the hop endpoint backs off")
 	}
-	if st.PauseUntil != 0 && now < st.PauseUntil {
+	if st.PauseUntil != 0 && now < st.PauseUntil && !g.globalPauseHopAllowed(now) {
 		return skip("pause", "pause_left_s", int(st.PauseUntil-now), "resume_at", st.PauseUntil,
 			"note", "the egress hunt is paused after repeated spent addresses; probing the current egress")
 	}
@@ -65,8 +78,14 @@ func (g *Guard) Reroll(now float64, source string, enforceGap bool) *bool {
 	}
 	note := "a user request failed; getting a new egress before probing"
 	why := "user_error"
-	if source == "smoke" {
+	switch source {
+	case "smoke":
 		note, why = "the startup smoke hit the free limit; getting a new egress before probing", "smoke_limit"
+	case "global":
+		note, why = "global-limit pause: trying one new address in case the limit lifted", "global_trial"
+	}
+	if st.GlobalPause && st.PauseUntil != 0 && now < st.PauseUntil && source != "global" {
+		note += " (global-limit pause: one try per GLOBAL_PAUSE_HOP_S)"
 	}
 	g.log("warn", prefix+"_reroll", "reason", why, "user_model", userModel, "note", note)
 	ok, res := g.RequestHop(map[string]any{"reason": reason, "spent_streak": st.SpentStreak})
@@ -130,13 +149,18 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 	if trigger == "smoke" {
 		source = "smoke"
 	}
+	// A scheduled check during a global-limit pause tries one new address.
+	if !reroll && st.GlobalPause && st.PauseUntil != 0 && now < st.PauseUntil &&
+		c.GlobalPauseTrial > 0 && g.globalPauseHopAllowed(now) {
+		reroll, source = true, "global"
+	}
 	if len(candidates) == 0 {
 		g.log("warn", "probe_model_missing", "note",
 			"PROBE_MODEL is empty and /v1/models returned no oc/* model; probe skipped")
 		res := CycleResult{Class: "unknown", NextDelay: c.ProbeInterval, LastWorkingModel: lastWorkingModel}
 		if reroll {
 			// Still actionable without a model: reroll now, verify later.
-			if ok := g.Reroll(now, source, trigger != "smoke"); ok != nil {
+			if ok := g.Reroll(now, source, source == "user"); ok != nil {
 				res.Hopped, res.HopOK, res.NextDelay = true, ok, c.ReprobeAfterHop
 			}
 		}
@@ -152,7 +176,7 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 		st.ProbesToday++
 	}
 	if st.PauseUntil != 0 && now >= st.PauseUntil {
-		st.FailedHops, st.SpentStreak, st.PauseUntil, st.StreakMinBackAt = 0, 0, 0, 0
+		st.FailedHops, st.SpentStreak, st.PauseUntil, st.StreakMinBackAt, st.GlobalPause = 0, 0, 0, 0, false
 	}
 
 	res := CycleResult{NextDelay: c.ProbeInterval}
@@ -164,7 +188,7 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 	// A user error means this egress already failed the user: reroll first,
 	// then verify (openhop-style). The smoke is the same signal earlier.
 	if reroll {
-		if ok := g.Reroll(now, source, trigger != "smoke"); ok != nil {
+		if ok := g.Reroll(now, source, source == "user"); ok != nil {
 			res.Hopped, res.HopOK, res.HuntHops = true, ok, 1
 			userWallHopped = *ok
 			if *ok {
@@ -195,7 +219,7 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 			lastWorkingModel = p.Model
 		}
 		if p.Class == "ok" {
-			st.SpentStreak, st.FailedHops, st.PauseUntil, st.StreakMinBackAt = 0, 0, 0, 0
+			st.SpentStreak, st.FailedHops, st.PauseUntil, st.StreakMinBackAt, st.GlobalPause = 0, 0, 0, 0, false
 			st.OKStreak++
 			g.save()
 			res.NextDelay = math.Max(AdaptiveProbeInterval(c, st.OKStreak), float64(p.RetryAfter))
@@ -315,13 +339,18 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 			st.StreakMinBackAt-now > c.WaitForBack {
 			until := math.Min(st.StreakMinBackAt, now+3600) + 5
 			st.PauseUntil = math.Max(st.PauseUntil, until)
+			st.GlobalPause = true
 			res.NextDelay = math.Ceil(st.PauseUntil - now)
 			followup = true
 			g.record(Record{Kind: "global_pause", Egress: st.CurrentCanon, PauseS: res.NextDelay})
+			if t := c.globalTrialEvery(); t > 0 && t < res.NextDelay {
+				res.NextDelay = t // a trial on a new address before the pause ends
+			}
 			g.log("warn", "free_limit_global", "spent_streak", st.SpentStreak,
 				"resume_in_s", int(res.NextDelay), "resume_at", st.PauseUntil, "note",
 				"every new address is limited too, so the limit is not per address right now; "+
-					"pausing hops until the earliest reset instead of burning WARP identities")
+					"pausing the hunt until the earliest reset, with a trial on a new address every GLOBAL_PAUSE_TRIAL_S",
+				"next_trial_s", int(res.NextDelay))
 			g.save()
 			break
 		}
@@ -363,7 +392,19 @@ func (g *Guard) ProbeCycle(lastWorkingModel, trigger, userModel string, now floa
 			if st.HopBlockedUntil != 0 {
 				blockedLeft = st.HopBlockedUntil - now
 			}
+			pauseLeft := 0.0
+			if st.PauseUntil != 0 && now < st.PauseUntil {
+				pauseLeft = st.PauseUntil - now
+			}
 			switch {
+			case pauseLeft > 0:
+				// Wait for the pause (or the next global-limit trial); probing
+				// the same spent address every few seconds only burns the
+				// daily probe budget.
+				res.NextDelay = math.Floor(pauseLeft) + 1
+				if t := c.globalTrialEvery(); st.GlobalPause && t > 0 && t < res.NextDelay {
+					res.NextDelay = t
+				}
 			case blockedLeft > 0:
 				res.NextDelay = math.Floor(blockedLeft) + 1
 			case backoffLeft > 0 && !hunting:

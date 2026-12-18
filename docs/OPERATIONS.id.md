@@ -72,8 +72,9 @@ Event yang perlu dikenal:
 | `hop_wait_cooldown` | alamat baru juga habis; tunggu beberapa detik lalu coba lagi |
 | `hop_skipped` | pergantian belum diizinkan saat ini; `reason` menjelaskan alasannya |
 | `spent_pause` | banyak alamat habis berturut-turut; berhenti sejenak sebelum mencoba lagi |
-| `free_limit_global` | setiap alamat baru juga kena limit; pindah alamat dijeda sampai `resume_at` |
-| `user_wall_hop_skipped` | ada error dari user selama jeda; hanya alamat sekarang yang dites |
+| `free_limit_global` | setiap alamat baru juga kena limit; perburuan alamat dijeda sampai `resume_at`, dengan percobaan setiap `next_trial_s` |
+| `global_trial_reroll` | selama jeda limit global: mencoba satu alamat baru, siapa tahu limitnya sudah dibuka |
+| `user_wall_hop_skipped` | ada error dari user tepat setelah pindah alamat atau selama jeda; hanya alamat sekarang yang dites |
 | `standby_ready` | identitas berikutnya sudah hidup dan terverifikasi; pindah berikutnya instan |
 | `hop_candidate_rejected`, `standby_candidate_rejected` | alamat baru dilewati (`why`: `spent` habis, `avoided` dihindari, `same_block` blok sama, `not_up` tidak tersambung); percobaan berikutnya menyusul |
 | `wait_for_back` | kuota alamat ini sebentar lagi kembali; menunggu, bukan pindah |
@@ -107,7 +108,7 @@ Contoh, di suatu malam saat OpenCode membatasi semua orang:
 Right now
   last test request 2026-12-17 16:11 UTC (23:11 WIB): limit
   last working address seen 2026-12-17 13:03 UTC (20:03 WIB)
-  global limit: switching paused until about 2026-12-17 17:00 UTC (00:00 WIB) (a user error still triggers a test)
+  global limit: hunt paused until about 2026-12-17 17:00 UTC (00:00 WIB) (one new address is still tried every few minutes)
 
 Test requests (probes)
   total 21   ok   5%   limited  95%

@@ -20,9 +20,11 @@ type HopState struct {
 	LastOKHopAt   float64  `json:"last_ok_hop_at"`
 	SpentStreak   int      `json:"spent_streak"`
 	PauseUntil    float64  `json:"pause_until"`
-	CurrentCanon  string   `json:"current_canon"`
-	OKStreak      int      `json:"ok_streak"`
-	ProbesToday   int      `json:"probes_today"`
+	// GlobalPause marks PauseUntil as a global-limit pause (not a spent streak).
+	GlobalPause  bool   `json:"global_pause,omitempty"`
+	CurrentCanon string `json:"current_canon"`
+	OKStreak     int    `json:"ok_streak"`
+	ProbesToday  int    `json:"probes_today"`
 	// ProbeDay is the UTC date "YYYY-MM-DD" of the probe budget.
 	ProbeDay         string   `json:"probe_day"`
 	WatchdogDegraded bool     `json:"watchdog_degraded"`
